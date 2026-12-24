@@ -258,9 +258,17 @@ func (c *cmd) startBackground(opt app.Options) error {
 	if opt.Dashboard {
 		args = append(args, "--dashboard")
 	}
-	child := exec.Command(exe, args...)
-	child.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_NEW_PROCESS_GROUP}
-	if err := child.Start(); err != nil {
+	// Some terminals put everything they start into a job that is killed when
+	// the tab closes. Leave that job where it allows it.
+	var child *exec.Cmd
+	for _, extra := range []uint32{windows.CREATE_BREAKAWAY_FROM_JOB, 0} {
+		child = exec.Command(exe, args...)
+		child.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_NEW_PROCESS_GROUP | extra}
+		if err = child.Start(); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			break
+		}
+	}
+	if err != nil {
 		return err
 	}
 	exited := make(chan error, 1)

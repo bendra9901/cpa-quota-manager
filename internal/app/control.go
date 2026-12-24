@@ -63,6 +63,8 @@ func Lock(cfg *config.Manager) (release func(), ok bool, err error) {
 type control struct {
 	srv  *http.Server
 	path string
+	// unclean means that the previous run never removed its runtime file.
+	unclean bool
 }
 
 func (c *control) close() {
@@ -81,6 +83,7 @@ type actionRequest struct {
 }
 
 func (a *App) startControl() (*control, error) {
+	_, statErr := os.Stat(runtimePath(a.Cfg))
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -148,7 +151,7 @@ func (a *App) startControl() (*control, error) {
 		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 		mux.ServeHTTP(w, r)
 	})
-	c := &control{path: runtimePath(a.Cfg), srv: &http.Server{Handler: guarded, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute}}
+	c := &control{path: runtimePath(a.Cfg), unclean: statErr == nil, srv: &http.Server{Handler: guarded, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute}}
 	raw, _ := json.Marshal(runtimeInfo{PID: os.Getpid(), Addr: ln.Addr().String(), Token: sealed})
 	if err := os.WriteFile(c.path, raw, 0o600); err != nil {
 		ln.Close()

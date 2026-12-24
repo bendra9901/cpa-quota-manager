@@ -88,3 +88,40 @@ func TestWakesForCooldownResetAndOnRequest(t *testing.T) {
 	})
 	same(t, starts, 0, time.Minute, 90*time.Second)
 }
+
+// Saving settings several times in a row once made Anthropic answer with 429.
+func TestBurstsShareOneCycle(t *testing.T) {
+	good := func(int) (rotation.Result, error) { return ok, nil }
+	starts, _ := run(t, 2*time.Minute, good, func(s *Scheduler) {
+		time.Sleep(10 * time.Second)
+		for range 6 {
+			s.Changed()
+			time.Sleep(time.Second)
+		}
+		time.Sleep(44 * time.Second) // 60 s: far from the cycle at 30 s
+		s.Changed()
+	})
+	same(t, starts, 0, 30*time.Second, time.Minute)
+
+	starts, _ = run(t, time.Minute, good, func(s *Scheduler) {
+		time.Sleep(time.Second)
+		s.Wake()
+		s.Changed()
+		time.Sleep(time.Second)
+		s.Wake()
+	})
+	same(t, starts, 0, 5*time.Second)
+}
+
+func TestChangesApplyAtOnceWhileDisconnected(t *testing.T) {
+	starts, _ := run(t, 7*time.Second, func(n int) (rotation.Result, error) {
+		if n < 2 {
+			return rotation.Result{}, errors.New("key rejected")
+		}
+		return ok, nil
+	}, func(s *Scheduler) {
+		time.Sleep(time.Second)
+		s.Changed()
+	})
+	same(t, starts, 0, time.Second)
+}

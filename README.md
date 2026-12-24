@@ -109,6 +109,7 @@ Aturan yang selalu berlaku:
 - **Waktu reset saja tidak cukup.** Setelah reset ditambah jeda 2 menit, pemakaian dibaca ulang. Akun baru aktif bila angkanya memang di bawah batas.
 - **Hanya akun yang dinonaktifkan Quota Manager yang diaktifkan otomatis.** Akun yang Anda atau alat lain nonaktifkan tidak disentuh.
 - **Galat bukan nol.** Bila kuota gagal dibaca, akun tidak dianggap kosong ataupun penuh; statusnya dibiarkan dan dicoba lagi.
+- **Angka terakhir tetap ditegakkan.** Pemakaian tidak bisa turun sebelum window reset. Jadi bila kuota sedang tidak terbaca (misalnya 429) sedangkan angka terakhir sudah melewati batas, akun tetap dinonaktifkan.
 - **Mengaktifkan akun saat cooldown dihormati.** Penegakan untuk akun itu berhenti sementara sampai window yang terlampaui reset.
 - **Setiap perubahan dicatat sebelum dikirim, lalu diperiksa sesudahnya,** sehingga crash di tengah jalan bisa dipulihkan.
 

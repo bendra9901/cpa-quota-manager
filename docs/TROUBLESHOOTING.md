@@ -30,6 +30,9 @@ Enkripsi DPAPI terikat pada user Windows yang menyimpannya. File konfigurasi dar
 **Akun berstatus `Error` dengan 401**
 Token akun ditolak Anthropic. Biasanya CLIProxyAPI memperbaruinya sendiri. Bila menetap, login ulang akun itu di CLIProxyAPI.
 
+**`Anthropic rate limited the usage request (429)`**
+Kuota akun itu terlalu sering dicek, bukan habis. Pengecekan dari panel CLIProxyAPI, Quota Manager, dan alat lain dihitung bersama. Quota Manager menjeda akun tersebut sesuai permintaan Anthropic, atau 5 menit dan makin lama bila berulang. Selama itu, angka terakhir tetap dipakai untuk menegakkan batas. Hindari menekan refresh berulang kali, dan naikkan `quota.poll_interval_minutes` bila sering terjadi.
+
 **Akun tetap nonaktif setelah window reset**
 Lihat alasannya: `cpa-quota-manager accounts show <akun>`.
 
@@ -55,6 +58,9 @@ Sudah ada instance yang berjalan. Pakai `status` dan `stop`.
 
 **`the background process ended during startup`**
 Buka log yang disebut dalam pesan, atau jalankan `cpa-quota-manager start` tanpa `--background` untuk melihat galatnya langsung. Cek konfigurasi dengan `config validate`.
+
+**Program mati sendiri**
+`logs --events` menampilkan `app.interrupted` bila proses sebelumnya tidak berhenti secara normal. Bila penyebabnya crash, jejaknya ada di `data\logs\crash.log`. Beberapa terminal mematikan semua proses miliknya saat tab ditutup. Program melepaskan diri bila terminal mengizinkannya; bila tidak, mulai lewat Task Scheduler (`autostart enable`, lalu `schtasks /run /tn "CPA Quota Manager"`).
 
 **Dashboard menampilkan halaman akses ditolak**
 Tautan akses hanya berlaku sekali, dan sesi berakhir setelah 12 jam atau saat dashboard berhenti. Jalankan `cpa-quota-manager dashboard` untuk tautan baru. Alamat `127.0.0.1:8318` langsung memang selalu ditolak.

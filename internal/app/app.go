@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -68,6 +69,19 @@ type App struct {
 
 // LogPath is the application log next to the database.
 func LogPath(cfg *config.Manager) string { return filepath.Join(cfg.DataDir(), "logs", "app.log") }
+
+// CrashPath receives the stack trace if the program ever panics. A background
+// process has no console, so the trace would otherwise be lost.
+func CrashPath(cfg *config.Manager) string { return filepath.Join(cfg.DataDir(), "logs", "crash.log") }
+
+func captureCrashes(path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close() // SetCrashOutput keeps its own handle
+	return debug.SetCrashOutput(f, debug.CrashOptions{})
+}
 
 // ProxyLogPath holds captured output of a managed CLIProxyAPI.
 func ProxyLogPath(cfg *config.Manager) string {
@@ -128,6 +142,10 @@ func (a *App) Run(ctx context.Context, opt Options) error {
 	a.stop, a.running, a.started = cancel, true, time.Now()
 	a.Engine.Observe = opt.MonitorOnly
 
+	if err := captureCrashes(CrashPath(a.Cfg)); err != nil {
+		a.Log.Warn("crash traces will not be saved", "error", err)
+	}
+	defer debug.SetCrashOutput(nil, debug.CrashOptions{})
 	ctl, err := a.startControl()
 	if err != nil {
 		return fmt.Errorf("start control channel: %w", err)
@@ -137,6 +155,9 @@ func (a *App) Run(ctx context.Context, opt Options) error {
 		return err
 	}
 
+	if ctl.unclean {
+		a.Engine.Event(ctx, slog.LevelWarn, "app.interrupted", "", "the previous run ended without a normal stop: it was killed or crashed (see crash.log), or Windows shut down")
+	}
 	prev := a.Cfg.Get()
 	a.Engine.Event(ctx, slog.LevelInfo, "app.started", "", fmt.Sprintf("Quota Manager %s started (process %d, monitor only: %v)", Version, os.Getpid(), opt.MonitorOnly || prev.Quota.MonitorOnly))
 
@@ -153,7 +174,7 @@ func (a *App) Run(ctx context.Context, opt Options) error {
 			go a.applyDashboard(prev.Dashboard, next.Dashboard)
 		}
 		prev = next
-		a.Sched.Wake()
+		a.Sched.Changed()
 	})
 	defer a.Cfg.OnChange(nil)
 
@@ -506,7 +527,7 @@ func (a *App) SetOverrides(ctx context.Context, id string, o storage.Overrides) 
 		return err
 	}
 	a.Engine.Event(ctx, slog.LevelInfo, "account.settings", id, "account settings changed")
-	a.Sched.Wake()
+	a.Sched.Changed()
 	return nil
 }
 

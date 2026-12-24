@@ -128,7 +128,7 @@ func (e *Engine) Cycle(ctx context.Context) (Result, error) {
 		var applyErr error
 		switch {
 		case r.skip && quota.Effective(e.Config(), a.Overrides).Monitor:
-			continue // rate limited; the previous state stands
+			applyErr = e.applyPaused(ctx, a.ID) // rate limited
 		case r.skip:
 			applyErr = e.applyUnmonitored(ctx, a.ID)
 		case r.err != nil:
@@ -403,6 +403,12 @@ func (e *Engine) applyFailure(ctx context.Context, id string, cause error) error
 			e.limiter.Unlock()
 		}
 	}
+	if u, over := e.stillOver(a); over && status != 401 && status != 403 {
+		if changed {
+			e.Event(ctx, slog.LevelWarn, "quota.error", id, "quota check failed, using the last reading: "+cause.Error())
+		}
+		return e.decide(ctx, &a, u)
+	}
 	var trans []storage.Transition
 	// Disabled accounts keep their state: a failed check proves nothing.
 	if !a.RemoteDisabled {
@@ -419,6 +425,37 @@ func (e *Engine) applyFailure(ctx context.Context, id string, cause error) error
 	}
 	if changed {
 		e.Event(ctx, slog.LevelWarn, "quota.error", id, "quota check failed: "+cause.Error())
+	}
+	return nil
+}
+
+// stillOver reports whether the last verified reading proves that an enabled
+// account is over its limit now. Usage cannot fall before its window resets, so
+// such a reading stays valid until then. It never proves the opposite.
+func (e *Engine) stillOver(a storage.Account) (quota.Usage, bool) {
+	u, now := quota.LastUsage(a), e.Now()
+	if u.Five != nil && !now.Before(u.Five.ResetsAt) {
+		u.Five = nil
+	}
+	if u.Seven != nil && !now.Before(u.Seven.ResetsAt) {
+		u.Seven = nil
+	}
+	r := quota.Evaluate(quota.Effective(e.Config(), a.Overrides), u)
+	return u, !a.RemoteDisabled && r.Verdict == quota.Exceeded
+}
+
+// applyPaused handles accounts that are not queried because Anthropic rate
+// limited them. Their state stands unless the last reading is over a limit,
+// for example because the limit was lowered meanwhile.
+func (e *Engine) applyPaused(ctx context.Context, id string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	a, err := e.DB.Account(ctx, id)
+	if err != nil {
+		return err
+	}
+	if u, over := e.stillOver(a); over {
+		return e.decide(ctx, &a, u)
 	}
 	return nil
 }

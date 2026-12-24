@@ -80,6 +80,7 @@ func (e *env) start(opt app.Options) *app.Remote {
 		e.t.Fatal(err)
 	}
 	a.DashboardHandler = web.Handler
+	a.Sched.WakeGap, a.Sched.ChangeGap = 0, 0
 	e.app = a
 	done := make(chan error, 1)
 	go func() { done <- a.Run(context.Background(), opt) }()

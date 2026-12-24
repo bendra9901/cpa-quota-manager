@@ -529,3 +529,65 @@ func TestSnapshotsSkipUnchangedReadings(t *testing.T) {
 		t.Fatalf("%d rows, want change + heartbeat", n)
 	}
 }
+
+func TestLastReadingIsEnforcedWhileRateLimited(t *testing.T) {
+	r := newRig(t)
+	r.set(func(a *mock.Account) { a.Five = 53 })
+	r.want(r.cycle(), storage.Active, storage.OwnerNone, false)
+	r.set(func(a *mock.Account) { a.Status, a.RetryAfter = 429, "600" })
+	r.want(r.cycle(), storage.Unknown, storage.OwnerNone, false) // 53 % is below the limit of 60 %
+
+	r.cfg.FiveHour.Threshold = 53 // lowered while no reading is possible
+	r.want(r.cycle(), storage.Cooldown5Hour, storage.OwnerManager, true)
+	r.patches(off)
+
+	// Without a successful reading nothing is reactivated.
+	r.now = r.acc.FiveReset.Add(time.Hour)
+	r.want(r.cycle(), storage.Cooldown5Hour, storage.OwnerManager, true)
+	r.set(func(a *mock.Account) { a.Status, a.Five, a.FiveReset = 0, 0, time.Time{} })
+	r.now = r.now.Add(11 * time.Minute) // the last 429 asked for a pause of 10
+	r.want(r.cycle(), storage.Active, storage.OwnerNone, false)
+}
+
+func TestLastReadingAfterRestart(t *testing.T) {
+	r := newRig(t)
+	r.set(func(a *mock.Account) { a.Five = 55 })
+	r.cycle()
+	r.restart()
+	r.cfg.FiveHour.Threshold = 53
+	r.set(func(a *mock.Account) { a.Status = 429 })
+	r.want(r.cycle(), storage.Cooldown5Hour, storage.OwnerManager, true)
+}
+
+func TestLastReadingExpiresWithItsWindow(t *testing.T) {
+	r := newRig(t)
+	r.set(func(a *mock.Account) { a.Five = 55 })
+	r.cycle()
+	r.cfg.FiveHour.Threshold = 53
+	r.now = r.acc.FiveReset.Add(time.Second)
+	r.set(func(a *mock.Account) { a.Status = 429 })
+	r.want(r.cycle(), storage.Unknown, storage.OwnerNone, false)
+	r.patches()
+}
+
+func TestLastReadingRespectsUserAndMonitorOnly(t *testing.T) {
+	r := newRig(t)
+	r.set(func(a *mock.Account) { a.Five = 65 })
+	r.cycle()
+	if err := r.e.Enable(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	r.set(func(a *mock.Account) { a.Status = 429 })
+	r.cycle()
+	r.want(r.cycle(), storage.Active, storage.OwnerNone, false)
+	r.patches(off, on)
+
+	r = newRig(t)
+	r.cfg.MonitorOnly = true
+	r.set(func(a *mock.Account) { a.Five = 65 })
+	r.cycle()
+	r.set(func(a *mock.Account) { a.Status = 429 })
+	r.cycle()
+	r.cycle()
+	r.patches()
+}
