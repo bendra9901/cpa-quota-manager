@@ -1,0 +1,10 @@
+{{define "live"}}<div id="live" hx-get="/" hx-trigger="every 15s, refresh from:body" hx-swap="outerHTML">
+{{template "strip" .}}
+{{with .Status.Accounts}}<section class="bank">
+  <div class="hero"><b>{{.Active}}</b><span>of {{.Total}} accounts active</span></div>
+  <dl><div><dt>Cooldown</dt><dd>{{.Cooldown}}</dd></div><div><dt>Disabled</dt><dd>{{.Disabled}}</dd></div><div><dt>Unknown or error</dt><dd>{{.Problem}}</dd></div><div><dt>Approaching a limit</dt><dd>{{.Approaching}}</dd></div></dl>
+</section>{{end}}
+{{if .Data.Near}}<p class="notice">Approaching a limit: {{range $i, $r := .Data.Near}}{{if $i}}, {{end}}<a href="/account?id={{$r.ID}}">{{$r.DisplayName}}</a>{{end}}</p>{{end}}
+<section><h2>Accounts</h2>{{template "table" .Data.Rows}}</section>
+<section><h2>Latest activity</h2>{{template "events" .Data.Events}}</section>
+</div>{{end}}

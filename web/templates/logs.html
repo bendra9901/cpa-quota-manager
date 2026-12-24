@@ -1,0 +1,3 @@
+{{define "live"}}<div id="live" hx-get="/logs" hx-trigger="every 30s, refresh from:body" hx-swap="outerHTML">
+<section><h2>Audit history</h2>{{template "events" .Data.Events}}</section>
+<section><h2>Application log</h2><pre class="log" tabindex="0">{{or .Data.Log "The log is empty."}}</pre></section></div>{{end}}

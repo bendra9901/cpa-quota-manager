@@ -1,0 +1,463 @@
+// Package app wires the core engine together. The CLI and the web dashboard are
+// both thin layers over the App type.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"cpa-quota-manager/internal/cliproxy"
+	"cpa-quota-manager/internal/config"
+	"cpa-quota-manager/internal/logging"
+	"cpa-quota-manager/internal/process"
+	"cpa-quota-manager/internal/quota"
+	"cpa-quota-manager/internal/rotation"
+	"cpa-quota-manager/internal/scheduler"
+	"cpa-quota-manager/internal/security"
+	"cpa-quota-manager/internal/storage"
+)
+
+// Version is replaced at build time with -ldflags -X.
+var Version = "dev"
+
+const (
+	metaProcess   = "managed_process"
+	metaDashboard = "dashboard_token"
+)
+
+type App struct {
+	Cfg    *config.Manager
+	DB     *storage.DB
+	Client *cliproxy.Client
+	Engine *rotation.Engine
+	Sched  *scheduler.Scheduler
+	Proc   *process.Manager
+	Log    *slog.Logger
+
+	// DashboardHandler builds the optional web UI; nil when not linked in.
+	DashboardHandler func(*App) (http.Handler, error)
+
+	level   slog.LevelVar
+	logFile *logging.RotatingFile
+	cpaLog  *logging.RotatingFile
+	started time.Time
+	running bool
+	stop    context.CancelFunc
+
+	dashMu   sync.Mutex
+	dashSrv  *http.Server
+	dashAddr string
+
+	lastPrune time.Time
+}
+
+// LogPath is the application log next to the database.
+func LogPath(cfg *config.Manager) string { return filepath.Join(cfg.DataDir(), "logs", "app.log") }
+
+// ProxyLogPath holds captured output of a managed CLIProxyAPI.
+func ProxyLogPath(cfg *config.Manager) string {
+	return filepath.Join(cfg.DataDir(), "logs", "cliproxy.log")
+}
+
+// Open prepares the core without starting any background work.
+func Open(cfg *config.Manager, console io.Writer) (*App, error) {
+	logFile, err := logging.OpenRotating(LogPath(cfg))
+	if err != nil {
+		return nil, fmt.Errorf("open log: %w", err)
+	}
+	a := &App{Cfg: cfg, logFile: logFile, started: time.Now()}
+	a.level.Set(logging.ParseLevel(cfg.Get().Logging.Level))
+	var out io.Writer = logFile
+	if console != nil {
+		out = io.MultiWriter(logFile, console)
+	}
+	a.Log = logging.New(out, &a.level, func() []string {
+		k, _ := cfg.ManagementKey()
+		return []string{k}
+	})
+	if a.DB, err = storage.Open(cfg.DatabasePath()); err != nil {
+		logFile.Close()
+		return nil, err
+	}
+	a.Client = cliproxy.New(func() cliproxy.Settings {
+		c := cfg.Get().CLIProxy
+		key, keyErr := cfg.ManagementKey()
+		return cliproxy.Settings{BaseURL: c.BaseURL, Key: key, KeyErr: keyErr, Timeout: time.Duration(c.RequestTimeoutSeconds) * time.Second}
+	})
+	a.Engine = rotation.New(func() config.Quota { return cfg.Get().Quota }, a.Client, a.DB, a.Log)
+	a.Sched = scheduler.New(a.Engine.Cycle, func() time.Duration {
+		return time.Duration(cfg.Get().Quota.PollIntervalMinutes) * time.Minute
+	}, a.Log)
+	return a, nil
+}
+
+// Close releases files. Call it after Run has returned.
+func (a *App) Close() {
+	a.DB.Close()
+	if a.cpaLog != nil {
+		a.cpaLog.Close()
+	}
+	a.logFile.Close()
+}
+
+// Options select behaviour for one run without changing the configuration.
+type Options struct {
+	MonitorOnly bool
+	Dashboard   bool
+}
+
+// Run operates the engine until ctx is cancelled or Stop is called.
+func (a *App) Run(ctx context.Context, opt Options) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	a.stop, a.running, a.started = cancel, true, time.Now()
+	a.Engine.Observe = opt.MonitorOnly
+
+	ctl, err := a.startControl()
+	if err != nil {
+		return fmt.Errorf("start control channel: %w", err)
+	}
+	defer ctl.close()
+	if a.cpaLog, err = logging.OpenRotating(ProxyLogPath(a.Cfg)); err != nil {
+		return err
+	}
+
+	prev := a.Cfg.Get()
+	a.Engine.Event(ctx, slog.LevelInfo, "app.started", "", fmt.Sprintf("Quota Manager %s started (process %d, monitor only: %v)", Version, os.Getpid(), opt.MonitorOnly || prev.Quota.MonitorOnly))
+
+	var cfgMu sync.Mutex
+	a.Cfg.OnChange(func() {
+		cfgMu.Lock()
+		defer cfgMu.Unlock()
+		next := a.Cfg.Get()
+		a.level.Set(logging.ParseLevel(next.Logging.Level))
+		a.Engine.Event(ctx, slog.LevelInfo, "config.updated", "", "configuration updated")
+		if prev.Dashboard != next.Dashboard {
+			// Asynchronous: the request that saved the setting may itself be
+			// served by the dashboard that is about to restart.
+			go a.applyDashboard(prev.Dashboard, next.Dashboard)
+		}
+		prev = next
+		a.Sched.Wake()
+	})
+	defer a.Cfg.OnChange(nil)
+
+	a.Sched.Reload = func() {
+		if _, err := a.Cfg.ReloadIfChanged(); err != nil {
+			a.Log.Error("configuration change ignored, keeping the previous settings", "error", err)
+		}
+		a.prune(ctx)
+	}
+	a.Sched.Connection = func(ctx context.Context, ok bool, err error) {
+		if ok {
+			api, ver := a.Client.Info()
+			a.Engine.Event(ctx, slog.LevelInfo, "cliproxy.connected", "", fmt.Sprintf("connected to CLIProxyAPI %s (Management API %s)", ver, api))
+			return
+		}
+		a.Engine.Event(ctx, slog.LevelWarn, "cliproxy.disconnected", "", fmt.Sprintf("CLIProxyAPI is not available: %v", err))
+	}
+	a.Proc = &process.Manager{
+		Config: func() config.Process { return a.Cfg.Get().Process },
+		Probe:  a.Client.Reachable,
+		Load: func() string {
+			v, err := a.DB.Meta(context.Background(), metaProcess)
+			if err != nil {
+				a.Log.Error("cannot read process ownership", "error", err)
+			}
+			return v
+		},
+		Store: func(v string) {
+			if err := a.DB.SetMeta(context.Background(), metaProcess, v); err != nil {
+				a.Log.Error("cannot store process ownership", "error", err)
+			}
+		},
+		Ready:   a.Sched.Wake,
+		Event:   func(l slog.Level, kind, msg string) { a.Engine.Event(ctx, l, kind, "", msg) },
+		Output:  a.cpaLog,
+		Backoff: 2 * time.Second,
+	}
+
+	if opt.Dashboard || prev.Dashboard.Enabled {
+		if _, err := a.StartDashboard(); err != nil {
+			a.Log.Error("dashboard not started; monitoring continues", "error", err)
+		}
+	}
+
+	var wg sync.WaitGroup
+	wg.Go(func() { a.Proc.Run(ctx) })
+	wg.Go(func() { a.Sched.Run(ctx) })
+	wg.Wait()
+
+	a.StopDashboard()
+	a.Proc.Shutdown()
+	a.Engine.Event(context.WithoutCancel(ctx), slog.LevelInfo, "app.stopped", "", "Quota Manager stopped; account states are preserved")
+	return nil
+}
+
+// Stop asks Run to return.
+func (a *App) Stop() {
+	if a.stop != nil {
+		a.stop()
+	}
+}
+
+func (a *App) prune(ctx context.Context) {
+	if time.Since(a.lastPrune) < 24*time.Hour {
+		return
+	}
+	a.lastPrune = time.Now()
+	n, err := a.DB.Prune(ctx, time.Now().AddDate(0, 0, -a.Cfg.Get().Storage.RetentionDays))
+	if err != nil {
+		a.Log.Error("history cleanup failed", "error", err)
+	} else if n > 0 {
+		a.Log.Info("old history removed", "rows", n)
+	}
+}
+
+// DashboardURL is empty while the dashboard is not running.
+func (a *App) DashboardURL() string {
+	a.dashMu.Lock()
+	defer a.dashMu.Unlock()
+	if a.dashSrv == nil {
+		return ""
+	}
+	return "http://" + a.dashAddr
+}
+
+// DashboardToken returns the persistent dashboard access token, creating it on
+// first use. It is stored DPAPI-encrypted: loopback ports are reachable by
+// every user of this PC, but only this Windows user can read the token.
+func (a *App) DashboardToken() (string, error) {
+	ctx := context.Background()
+	sealed, err := a.DB.Meta(ctx, metaDashboard)
+	if err != nil {
+		return "", err
+	}
+	if sealed != "" {
+		if tok, err := security.Unprotect(sealed); err == nil {
+			return tok, nil
+		}
+	}
+	tok := security.NewToken()
+	if sealed, err = security.Protect(tok); err != nil {
+		return "", err
+	}
+	return tok, a.DB.SetMeta(ctx, metaDashboard, sealed)
+}
+
+// StartDashboard serves the web UI. It is idempotent.
+func (a *App) StartDashboard() (string, error) {
+	a.dashMu.Lock()
+	defer a.dashMu.Unlock()
+	if a.dashSrv != nil {
+		return "http://" + a.dashAddr, nil
+	}
+	if a.DashboardHandler == nil {
+		return "", errors.New("this build has no dashboard")
+	}
+	d := a.Cfg.Get().Dashboard
+	handler, err := a.DashboardHandler(a)
+	if err != nil {
+		return "", err
+	}
+	addr := net.JoinHostPort(d.Host, strconv.Itoa(d.Port))
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	srv := &http.Server{
+		Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
+		WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 32 << 10,
+	}
+	a.dashSrv, a.dashAddr = srv, addr
+	go func() {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			a.Log.Error("dashboard stopped unexpectedly", "error", err)
+		}
+	}()
+	a.Log.Info("dashboard started", "url", "http://"+addr)
+	return "http://" + addr, nil
+}
+
+// StopDashboard stops only the web UI; monitoring is unaffected.
+func (a *App) StopDashboard() {
+	a.dashMu.Lock()
+	srv := a.dashSrv
+	a.dashSrv = nil
+	a.dashMu.Unlock()
+	if srv == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if srv.Shutdown(ctx) != nil {
+		srv.Close()
+	}
+	a.Log.Info("dashboard stopped")
+}
+
+func (a *App) applyDashboard(prev, next config.Dashboard) {
+	time.Sleep(300 * time.Millisecond) // let the triggering response finish
+	was := a.DashboardURL() != ""
+	moved := prev.Host != next.Host || prev.Port != next.Port
+	if was && (moved || (prev.Enabled && !next.Enabled)) {
+		a.StopDashboard()
+	}
+	if (was && moved && (next.Enabled || !prev.Enabled)) || (!prev.Enabled && next.Enabled) {
+		if _, err := a.StartDashboard(); err != nil {
+			a.Log.Error("dashboard not started", "error", err)
+		}
+	}
+}
+
+// Counts summarises the present accounts.
+type Counts struct {
+	Total       int `json:"total"`
+	Active      int `json:"active"`
+	Cooldown    int `json:"cooldown"`
+	Disabled    int `json:"disabled"`
+	Problem     int `json:"problem"`
+	Approaching int `json:"approaching"`
+}
+
+// Status is the overall application status.
+type Status struct {
+	Running      bool             `json:"running"`
+	PID          int              `json:"pid,omitempty"`
+	Version      string           `json:"version"`
+	StartedAt    time.Time        `json:"started_at,omitzero"`
+	MonitorOnly  bool             `json:"monitor_only"`
+	ProxyURL     string           `json:"cliproxy_url"`
+	ProxyVersion string           `json:"cliproxy_version,omitempty"`
+	ProxyAPI     string           `json:"management_api,omitempty"`
+	Sync         scheduler.Status `json:"monitoring"`
+	Process      process.Status   `json:"process"`
+	Accounts     Counts           `json:"accounts"`
+	DashboardURL string           `json:"dashboard_url,omitempty"`
+	ConfigPath   string           `json:"config_path"`
+}
+
+// Status works both in the running engine and in a one-shot CLI process.
+func (a *App) Status(ctx context.Context) (Status, error) {
+	cfg := a.Cfg.Get()
+	s := Status{
+		Version: Version, ProxyURL: cfg.CLIProxy.BaseURL, ConfigPath: a.Cfg.Path(),
+		MonitorOnly: cfg.Quota.MonitorOnly || a.Engine.Observe, Process: process.Status{Mode: cfg.Process.Mode},
+	}
+	list, err := a.DB.Accounts(ctx)
+	if err != nil {
+		return s, err
+	}
+	for _, acc := range list {
+		if acc.LastSuccessAt.After(s.Sync.LastSyncAt) {
+			s.Sync.LastSyncAt = acc.LastSuccessAt
+		}
+		if !acc.Present {
+			continue
+		}
+		s.Accounts.Total++
+		switch {
+		case acc.State == storage.Active:
+			s.Accounts.Active++
+		case acc.State.Cooldown():
+			s.Accounts.Cooldown++
+		case acc.RemoteDisabled:
+			s.Accounts.Disabled++
+		default:
+			s.Accounts.Problem++
+		}
+		if !acc.RemoteDisabled && quota.Approaching(quota.Effective(cfg.Quota, acc.Overrides), quota.LastUsage(acc)) {
+			s.Accounts.Approaching++
+		}
+	}
+	if a.running {
+		s.Running, s.PID, s.StartedAt = true, os.Getpid(), a.started
+		s.Sync = a.Sched.Status()
+		s.Process = a.Proc.Status()
+		s.ProxyAPI, s.ProxyVersion = a.Client.Info()
+		s.DashboardURL = a.DashboardURL()
+	}
+	return s, nil
+}
+
+// ErrAmbiguous is returned when a short account reference matches several.
+var ErrAmbiguous = errors.New("matches more than one account; use the full ID")
+
+// Resolve finds an account by ID, file name, e-mail or a unique part of them.
+func (a *App) Resolve(ctx context.Context, ref string) (storage.Account, error) {
+	list, err := a.DB.Accounts(ctx)
+	if err != nil {
+		return storage.Account{}, err
+	}
+	ref = strings.TrimSpace(ref)
+	for _, acc := range list {
+		if acc.ID == ref {
+			return acc, nil
+		}
+	}
+	var exact, partial []storage.Account
+	for _, acc := range list {
+		if strings.EqualFold(acc.Name, ref) || strings.EqualFold(acc.Email, ref) {
+			exact = append(exact, acc)
+		} else if ref != "" && strings.Contains(strings.ToLower(acc.ID+"\n"+acc.Name+"\n"+acc.Email), strings.ToLower(ref)) {
+			partial = append(partial, acc)
+		}
+	}
+	if len(exact) == 0 {
+		exact = partial
+	}
+	switch len(exact) {
+	case 0:
+		return storage.Account{}, fmt.Errorf("%q: %w", ref, storage.ErrNotFound)
+	case 1:
+		return exact[0], nil
+	}
+	return storage.Account{}, fmt.Errorf("%q %w", ref, ErrAmbiguous)
+}
+
+// AccountAction runs a user-requested state change.
+func (a *App) AccountAction(ctx context.Context, id, action string) error {
+	switch action {
+	case "enable":
+		return a.Engine.Enable(ctx, id)
+	case "disable":
+		return a.Engine.Disable(ctx, id)
+	case "adopt":
+		if err := a.Engine.Adopt(ctx, id); err != nil {
+			return err
+		}
+		a.Sched.Wake()
+		return nil
+	}
+	return fmt.Errorf("unknown account action %q", action)
+}
+
+// SetOverrides validates and stores per-account settings, then re-evaluates.
+func (a *App) SetOverrides(ctx context.Context, id string, o storage.Overrides) error {
+	if err := quota.ValidateOverrides(o); err != nil {
+		return err
+	}
+	if err := a.DB.SaveOverrides(ctx, id, o); err != nil {
+		return err
+	}
+	a.Engine.Event(ctx, slog.LevelInfo, "account.settings", id, "account settings changed")
+	a.Sched.Wake()
+	return nil
+}
+
+// Poll requests an immediate cycle and clears a remembered key rejection.
+func (a *App) Poll() {
+	a.Client.AllowRetry()
+	a.Sched.Wake()
+}

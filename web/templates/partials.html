@@ -1,0 +1,55 @@
+{{define "strip"}}<div class="strip">
+  <span class="tag {{if .Status.Sync.Connected}}good{{else}}bad{{end}}">{{if .Status.Sync.Connected}}● Connected{{else}}✕ Disconnected{{end}}</span>
+  <span>CLIProxyAPI {{.Status.ProxyVersion}} at {{.Status.ProxyURL}}</span>
+  <span>Last sync {{rel .Status.Sync.LastSyncAt}}</span>
+  <span>Next check {{rel .Status.Sync.NextAt}}</span>
+  {{if .Status.MonitorOnly}}<span class="tag unk">Monitor only: accounts are never changed</span>{{end}}
+</div>
+{{if and (not .Status.Sync.Connected) .Status.Sync.LastError}}<p class="notice bad">{{.Status.Sync.LastError}}</p>{{end}}{{end}}
+
+{{define "state"}}{{with state .}}<span class="tag {{.Class}}">{{.Icon}} {{.Label}}</span>{{end}}{{end}}
+
+{{define "gauge"}}{{if .Known}}<div class="gauge {{.Level}}">
+  <div class="reading"><b>{{pct .Used}}</b><span>{{pct .Remaining}} left</span>{{if eq .Level "over"}}<em>over limit</em>{{else if eq .Level "near"}}<em>near limit</em>{{end}}</div>
+  <svg viewBox="0 0 100 10" preserveAspectRatio="none" role="img" aria-label="{{pct .Used}} used{{if .Limit}}, limit {{pct .Limit}}{{end}}">
+    <rect class="track" width="100" height="10"/><rect class="fill" width="{{.Bar}}" height="10"/>
+    {{if .Limit}}<rect class="notch" x="{{sub .Limit 0.4}}" width="0.8" height="10"/>{{end}}</svg>
+  <small>{{if .Limit}}Limit {{pct .Limit}} · {{end}}{{if .Reset.IsZero}}no reset time reported{{else}}resets {{when .Reset}} ({{rel .Reset}}){{end}}</small>
+</div>{{else}}<span class="muted">Not known yet</span>{{end}}{{end}}
+
+{{define "actions"}}<div class="actions" hx-target="#flash">
+{{if .Present}}{{if .RemoteDisabled}}<button type="button" hx-post="/account/action" hx-vals='{"id":{{.ID}},"action":"enable"}' hx-confirm="Enable {{.DisplayName}}? If it is over a limit, enforcement pauses for it until that window resets.">Enable</button>
+{{if ne .Owner "manager"}}<button type="button" class="quiet" hx-post="/account/action" hx-vals='{"id":{{.ID}},"action":"adopt"}' hx-confirm="Let Quota Manager reactivate {{.DisplayName}} once its usage is verified below the limits?">Hand over</button>{{end}}
+{{else}}<button type="button" class="quiet" hx-post="/account/action" hx-vals='{"id":{{.ID}},"action":"disable"}' hx-confirm="Disable {{.DisplayName}}? It stays out of rotation until you enable it again.">Disable</button>{{end}}{{end}}
+</div>{{end}}
+
+{{define "table"}}{{if .}}<div class="scroll"><table class="accounts">
+<thead><tr><th>Account</th><th>State</th><th>5-hour window</th><th>7-day window</th><th>Last checked</th><th>Actions</th></tr></thead>
+<tbody>{{range .}}<tr{{if not .Present}} class="gone"{{end}}>
+<td><a href="/account?id={{.ID}}"><strong>{{.DisplayName}}</strong></a><small class="id">{{.ID}}</small></td>
+<td>{{template "state" .State}}<small>{{if .Present}}{{.Reason}}{{else}}No longer listed by CLIProxyAPI{{end}}</small></td>
+<td data-label="5-hour window">{{template "gauge" .Five}}</td><td data-label="7-day window">{{template "gauge" .Seven}}</td>
+<td data-label="Last checked">{{rel .LastCheckAt}}{{if and .LastError (ne .LastError .Reason)}}<small class="err">{{.LastError}}</small>{{end}}</td>
+<td>{{template "actions" .Account}}</td></tr>{{end}}</tbody></table></div>
+{{else}}<div class="empty"><p>No Claude accounts found yet.</p><p>Store the management key under <a href="/system">System settings</a>, then choose “Check now”.</p></div>{{end}}{{end}}
+
+{{define "chart"}}<figure class="chart">
+<figcaption>{{.Title}}{{if eq (len .Series) 1}}{{with (index .Series 0).Peak}} <span>peak {{.}}</span>{{end}}{{end}}</figcaption>
+{{if .Empty}}<p class="empty">No readings in this period.</p>{{else}}
+{{if gt (len .Series) 1}}<ul class="legend">{{range .Series}}<li><i class="key s{{.Slot}}"></i>{{.Name}}{{if .Peak}} <b>peak {{.Peak}}</b>{{else}} (no readings){{end}}</li>{{end}}</ul>{{end}}
+<div class="plot" data-chart="{{.Data}}"><svg viewBox="0 0 {{.W}} {{.H}}" tabindex="0" role="img" aria-label="{{.Title}}. Use the arrow keys to read values.">
+{{range .YTicks}}<line class="grid" x1="44" x2="{{$.Right}}" y1="{{.Pos}}" y2="{{.Pos}}"/><text class="axis" x="38" y="{{add .Pos 4}}" text-anchor="end">{{.Label}}</text>{{end}}
+{{range .XTicks}}<text class="axis" x="{{.Pos}}" y="{{sub $.H 8}}" text-anchor="{{.Anchor}}">{{.Label}}</text>{{end}}
+{{if .Limit}}<line class="limit" x1="44" x2="{{.Right}}" y1="{{.Limit}}" y2="{{.Limit}}"/>{{end}}
+{{range .Series}}<path class="line s{{.Slot}}" d="{{.Path}}"/>{{$slot := .Slot}}{{range .Dots}}<circle class="dot s{{$slot}}" cx="{{.X}}" cy="{{.Y}}" r="4"/>{{end}}{{end}}
+{{if .Limit}}<text class="axis halo" x="50" y="{{sub .Limit 5}}">{{.LimitLabel}}</text>{{end}}
+<line class="cross" y1="10" y2="{{.Bottom}}" visibility="hidden"/></svg><div class="tip" hidden></div></div>{{end}}
+</figure>{{end}}
+
+{{define "transitions"}}{{if .}}<div class="scroll"><table><thead><tr><th>Time</th><th>Account</th><th>From</th><th>To</th><th>Reason</th><th>By</th></tr></thead><tbody>
+{{range .}}<tr><td class="nowrap">{{when .At}}</td><td class="id">{{.AccountID}}</td><td>{{template "state" .From}}</td><td>{{template "state" .To}}</td><td>{{.Reason}}</td><td>{{.Actor}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="muted">No state changes in this period.</p>{{end}}{{end}}
+
+{{define "cooldowns"}}{{if .}}<div class="scroll"><table><thead><tr><th>Started</th><th>Account</th><th>Cause</th><th>5-hour reset</th><th>7-day reset</th><th>Ended</th><th>Outcome</th></tr></thead><tbody>
+{{range .}}<tr><td class="nowrap">{{when .StartedAt}}</td><td class="id">{{.AccountID}}</td><td>{{template "state" .Kind}}</td><td class="nowrap">{{when .FiveReset}}</td><td class="nowrap">{{when .SevenReset}}</td><td class="nowrap">{{if .EndedAt.IsZero}}ongoing{{else}}{{when .EndedAt}}{{end}}</td><td>{{.EndReason}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="muted">No cooldowns in this period.</p>{{end}}{{end}}
+
+{{define "events"}}{{if .}}<ul class="events">{{range .}}<li class="{{.Level}}"><time>{{when .At}}</time><code>{{.Kind}}</code><span>{{if .AccountID}}<a href="/account?id={{.AccountID}}">{{.AccountID}}</a> {{end}}{{arrow .Message}}</span></li>{{end}}</ul>{{else}}<p class="muted">Nothing recorded yet.</p>{{end}}{{end}}

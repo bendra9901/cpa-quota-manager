@@ -1,0 +1,34 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"selfRequestsOnly":true,"responseHandling":[{"code":"204","swap":false},{"code":"...","swap":true}]}'>
+<title>{{.Title}} · CPA Quota Manager</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/htmx.min.js" defer></script>
+<script src="/static/app.js" defer></script>
+</head>
+<body hx-headers='{"X-CSRF-Token":"{{.CSRF}}"}'>
+<a class="skip" href="#main">Skip to content</a>
+<header class="rail">
+  <p class="brand"><span>CPA</span> Quota Manager</p>
+  <nav aria-label="Main">
+    <a href="/" {{if eq .Nav "overview"}}aria-current="page"{{end}}>Overview</a>
+    <a href="/accounts" {{if eq .Nav "accounts"}}aria-current="page"{{end}}>Accounts</a>
+    <a href="/quota" {{if eq .Nav "quota"}}aria-current="page"{{end}}>Quota settings</a>
+    <a href="/analytics" {{if eq .Nav "analytics"}}aria-current="page"{{end}}>Usage analytics</a>
+    <a href="/logs" {{if eq .Nav "logs"}}aria-current="page"{{end}}>Activity logs</a>
+    <a href="/system" {{if eq .Nav "system"}}aria-current="page"{{end}}>System settings</a>
+  </nav>
+  <p class="version">Version {{.Status.Version}}</p>
+</header>
+<main id="main">
+  <div class="title"><h1>{{.Title}}</h1>
+    <button type="button" class="quiet" hx-post="/poll" hx-target="#flash">Check now</button></div>
+  <div id="flash" role="status" aria-live="polite"></div>
+  {{template "live" .}}
+</main>
+</body>
+</html>{{end}}

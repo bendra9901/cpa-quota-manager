@@ -1,0 +1,47 @@
+{
+  "cliproxy": {
+    "base_url": "http://127.0.0.1:8317",
+    "management_key": "",
+    "request_timeout_seconds": 30
+  },
+  "process": {
+    "mode": "standalone",
+    "executable_path": "",
+    "working_directory": "",
+    "arguments": [],
+    "auto_start": true,
+    "auto_restart": true,
+    "max_restart_attempts": 5,
+    "startup_timeout_seconds": 60,
+    "stop_managed_process_on_exit": false
+  },
+  "quota": {
+    "five_hour": {
+      "enabled": true,
+      "threshold": 60
+    },
+    "seven_day": {
+      "enabled": true,
+      "threshold": 80
+    },
+    "enforcement_mode": "or",
+    "cooldown_release": "all_clear",
+    "monitor_only": false,
+    "poll_interval_minutes": 3,
+    "reset_buffer_minutes": 2,
+    "retry_count": 2,
+    "max_concurrent_requests": 2
+  },
+  "dashboard": {
+    "enabled": false,
+    "host": "127.0.0.1",
+    "port": 8318
+  },
+  "storage": {
+    "database": "./data/quota.db",
+    "retention_days": 90
+  },
+  "logging": {
+    "level": "info"
+  }
+}

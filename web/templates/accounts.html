@@ -1,0 +1,2 @@
+{{define "live"}}<div id="live" hx-get="/accounts" hx-trigger="every 15s, refresh from:body" hx-swap="outerHTML">
+{{template "strip" .}}<section>{{template "table" .Data.Rows}}</section></div>{{end}}

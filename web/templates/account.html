@@ -1,0 +1,30 @@
+{{define "live"}}{{$d := .Data}}{{with .Data.Row}}<div id="live" hx-get="/account?id={{.ID}}" hx-trigger="refresh from:body" hx-swap="outerHTML">
+<section class="split">
+  <div><h2>Current usage</h2>
+    <p>{{template "state" .State}} {{.Reason}}</p>
+    {{if .Override}}<p class="notice">Enforcement is paused for this account{{if not .OverrideUntil.IsZero}} until {{when .OverrideUntil}}{{end}} because it was enabled while over a limit.</p>{{end}}
+    <h3>5-hour window</h3>{{template "gauge" .Five}}<h3>7-day window</h3>{{template "gauge" .Seven}}
+    {{template "actions" .Account}}</div>
+  <div><h2>Account</h2><dl class="facts">
+    <dt>ID</dt><dd class="id">{{.ID}}</dd><dt>Plan</dt><dd>{{or .Plan "not reported"}}</dd>
+    <dt>Previous state</dt><dd>{{if .PrevState}}{{template "state" .PrevState}}{{else}}-{{end}}</dd>
+    <dt>Disabled by</dt><dd>{{or .Owner "nobody"}}</dd>
+    {{if .State.Cooldown}}<dt>Cooldown since</dt><dd>{{when .CooldownStartedAt}}</dd>{{end}}
+    <dt>Last check</dt><dd>{{when .LastCheckAt}}</dd><dt>Last success</dt><dd>{{when .LastSuccessAt}}</dd>
+    {{if .RequiresSignIn}}<dt>Sign-in</dt><dd class="err">CLIProxyAPI asks for a new sign-in</dd>{{end}}
+    {{if .LastError}}<dt>Last error</dt><dd class="err">{{.LastError}}</dd>{{end}}</dl></div>
+</section>
+<section><h2>Usage history</h2>{{range $d.Charts}}{{template "chart" .}}{{end}}</section>
+<section><h2>Settings for this account</h2><p class="muted">Leave a field empty to use the global setting.</p>
+<form hx-post="/account/settings" hx-target="#flash" class="fields"><input type="hidden" name="id" value="{{.ID}}">
+  {{$m := tri .Overrides.Monitor}}<label>Monitoring<select name="monitor"><option value="">Global (on)</option><option value="true" {{if eq $m "true"}}selected{{end}}>On</option><option value="false" {{if eq $m "false"}}selected{{end}}>Off</option></select></label>
+  <label>5-hour limit (%)<input name="five" type="number" min="1" max="100" step="0.1" value="{{num .Overrides.FiveThreshold}}" placeholder="Global: {{$d.Global.FiveHour.Threshold}}"></label>
+  <label>7-day limit (%)<input name="seven" type="number" min="1" max="100" step="0.1" value="{{num .Overrides.SevenThreshold}}" placeholder="Global: {{$d.Global.SevenDay.Threshold}}"></label>
+  {{$o := str .Overrides.Mode}}<label>Disable when<select name="mode"><option value="">Global ({{$d.Global.EnforcementMode}})</option><option value="or" {{if eq $o "or"}}selected{{end}}>Any limit is reached (or)</option><option value="and" {{if eq $o "and"}}selected{{end}}>All limits are reached (and)</option></select></label>
+  {{$r := str .Overrides.Release}}<label>Reactivate when<select name="release"><option value="">Global ({{$d.Global.CooldownRelease}})</option><option value="all_clear" {{if eq $r "all_clear"}}selected{{end}}>All windows are below their limit</option><option value="policy" {{if eq $r "policy"}}selected{{end}}>The rule no longer applies</option></select></label>
+  <div class="buttons"><button>Save settings</button><button name="reset" value="1" class="quiet">Restore global settings</button></div>
+</form></section>
+<section><h2>Cooldown history</h2>{{template "cooldowns" $d.Cooldowns}}</section>
+<section><h2>State changes</h2>{{template "transitions" $d.Transitions}}</section>
+<section><h2>Problems</h2>{{template "events" $d.Problems}}</section>
+</div>{{end}}{{end}}

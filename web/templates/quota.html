@@ -1,0 +1,18 @@
+{{define "live"}}{{template "strip" .}}{{with .Data}}
+<form hx-post="/quota" hx-target="#flash" class="stack">
+<section><h2>Limits</h2><div class="fields">
+  <fieldset><legend>5-hour window</legend><label class="check"><input type="checkbox" name="five_enabled" {{if .FiveHour.Enabled}}checked{{end}}> Enforce this limit</label><label>Limit (%)<input name="five" type="number" min="1" max="100" step="0.1" required value="{{.FiveHour.Threshold}}"></label></fieldset>
+  <fieldset><legend>7-day window</legend><label class="check"><input type="checkbox" name="seven_enabled" {{if .SevenDay.Enabled}}checked{{end}}> Enforce this limit</label><label>Limit (%)<input name="seven" type="number" min="1" max="100" step="0.1" required value="{{.SevenDay.Threshold}}"></label></fieldset>
+</div></section>
+<section><h2>Rule</h2><div class="fields">
+  <label>Disable an account when<select name="mode"><option value="or" {{if eq .EnforcementMode "or"}}selected{{end}}>Any enforced limit is reached (or)</option><option value="and" {{if eq .EnforcementMode "and"}}selected{{end}}>All enforced limits are reached (and)</option></select></label>
+  <label>Reactivate it when<select name="release"><option value="all_clear" {{if eq .CooldownRelease "all_clear"}}selected{{end}}>Every window is below its limit</option><option value="policy" {{if eq .CooldownRelease "policy"}}selected{{end}}>The rule no longer applies</option></select></label>
+  <label class="check wide"><input type="checkbox" name="monitor_only" {{if .MonitorOnly}}checked{{end}}> Monitor only: record usage but never change an account</label>
+</div></section>
+<section><h2>Checking</h2><div class="fields">
+  <label>Check every (minutes)<input name="poll_interval" type="number" min="1" max="1440" required value="{{.PollIntervalMinutes}}"></label>
+  <label>Wait after a reset (minutes)<input name="reset_buffer" type="number" min="0" max="120" required value="{{.ResetBufferMinutes}}"></label>
+  <label>Retries for a failed check<input name="retry_count" type="number" min="0" max="10" required value="{{.RetryCount}}"></label>
+  <label>Accounts checked at once<input name="concurrency" type="number" min="1" max="16" required value="{{.MaxConcurrentRequests}}"></label>
+</div></section>
+<div class="buttons"><button>Save quota settings</button></div></form>{{end}}{{end}}

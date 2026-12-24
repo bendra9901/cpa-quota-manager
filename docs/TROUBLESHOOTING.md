@@ -1,0 +1,87 @@
+# Pemecahan masalah
+
+Mulai dari tiga perintah ini:
+
+```powershell
+cpa-quota-manager status
+cpa-quota-manager logs -n 50
+cpa-quota-manager logs --events
+```
+
+## Koneksi
+
+**`no management key configured`**
+Jalankan `cpa-quota-manager config set-key`.
+
+**`CLIProxyAPI rejected the management key`**
+Key salah. CLIProxyAPI memblokir alamat selama 30 menit setelah 5 kali gagal, jadi program ini tidak mencoba ulang key yang ditolak secara otomatis. Simpan key yang benar dengan `config set-key`. Bila masih ditolak, tunggu 30 menit atau restart CLIProxyAPI. Gunakan key asli, bukan hash dari `config.yaml`.
+
+**`CLIProxyAPI does not expose a supported Management API`**
+Secret key belum diatur di CLIProxyAPI, sehingga Management API mati, atau `cliproxy.base_url` menunjuk ke layanan lain.
+
+**`No connection could be made`**
+CLIProxyAPI tidak berjalan atau port berbeda. Periksa dengan `Test-NetConnection 127.0.0.1 -Port 8317`. Status akun tidak berubah selama koneksi putus; program mencoba lagi dengan jeda yang makin panjang.
+
+**`management key cannot be decrypted by this Windows user`**
+Enkripsi DPAPI terikat pada user Windows yang menyimpannya. File konfigurasi dari PC atau user lain memerlukan `config set-key` lagi.
+
+## Akun
+
+**Akun berstatus `Error` dengan 401**
+Token akun ditolak Anthropic. Biasanya CLIProxyAPI memperbaruinya sendiri. Bila menetap, login ulang akun itu di CLIProxyAPI.
+
+**Akun tetap nonaktif setelah window reset**
+Lihat alasannya: `cpa-quota-manager accounts show <akun>`.
+
+- *waiting for the verification buffer*: tunggu jeda setelah reset.
+- Window lain masih di atas batas: `all_clear` menunggu semuanya turun.
+- `ManuallyDisabled` atau `ExternallyDisabled`: tidak pernah diaktifkan otomatis. Pakai `accounts enable`, atau `accounts adopt` agar Quota Manager mengurusnya.
+- *must sign in again*: login ulang di CLIProxyAPI.
+- `monitor_only` aktif: tidak ada akun yang diubah.
+
+**`disabled, but it cannot be proven that Quota Manager did it`**
+Program terhenti tepat ketika menonaktifkan akun dan tidak dapat memastikan siapa pelakunya. Demi aman, akun dianggap dinonaktifkan pihak lain. Jalankan `accounts adopt <akun>` bila memang milik Quota Manager.
+
+**Akun aktif padahal di atas batas**
+Akun itu diaktifkan manual, di sini atau di panel CLIProxyAPI. Penegakan berlanjut setelah window reset. Untuk mengeluarkannya sekarang: `accounts disable <akun>`.
+
+**Akun tidak muncul**
+Hanya akun Claude OAuth yang dipantau. API key dan provider lain dilewati.
+
+## Program
+
+**`another Quota Manager instance is already using this data folder`**
+Sudah ada instance yang berjalan. Pakai `status` dan `stop`.
+
+**`the background process ended during startup`**
+Buka log yang disebut dalam pesan, atau jalankan `cpa-quota-manager start` tanpa `--background` untuk melihat galatnya langsung. Cek konfigurasi dengan `config validate`.
+
+**Dashboard menampilkan halaman akses ditolak**
+Buka tautan dari `cpa-quota-manager dashboard`. Cookie berlaku per browser.
+
+**Port 8318 terpakai**
+`cpa-quota-manager config set dashboard.port 8320`, lalu jalankan `dashboard` lagi.
+
+**Autostart tidak berjalan**
+Periksa `cpa-quota-manager autostart`. Task menyimpan lokasi `.exe`, jadi jalankan `autostart enable` lagi setelah file dipindah. Uji langsung:
+
+```powershell
+schtasks /run /tn "CPA Quota Manager"
+schtasks /query /tn "CPA Quota Manager" /v /fo list
+```
+
+**SmartScreen atau antivirus memperingatkan**
+File `.exe` tidak ditandatangani secara digital. Build sendiri dari sumber bila ragu.
+
+## Mengembalikan keadaan
+
+Quota Manager tidak mengubah file CLIProxyAPI. Untuk berhenti memakainya:
+
+```powershell
+cpa-quota-manager accounts                  # cari akun yang masih cooldown
+cpa-quota-manager accounts enable <akun>
+cpa-quota-manager stop
+cpa-quota-manager autostart disable
+```
+
+Akun juga dapat diaktifkan dari panel CLIProxyAPI.

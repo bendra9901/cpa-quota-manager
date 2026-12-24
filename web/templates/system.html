@@ -1,0 +1,30 @@
+{{define "live"}}{{template "strip" .}}{{$d := .Data}}{{with .Data.Config}}
+<form hx-post="/system" hx-target="#flash" class="stack" autocomplete="off">
+<section><h2>CLIProxyAPI</h2><div class="fields">
+  <label class="wide">Address<input name="base_url" type="url" required value="{{.CLIProxy.BaseURL}}"></label>
+  <label class="wide">Management key<input name="management_key" type="password" autocomplete="new-password" placeholder="{{if $d.HasKey}}Stored. Leave empty to keep it{{else}}Not set{{end}}"></label>
+  {{if $d.KeyError}}<p class="notice bad">The stored key cannot be decrypted by this Windows user. Enter it again.</p>{{end}}
+  <label>Request timeout (seconds)<input name="request_timeout" type="number" min="1" max="300" required value="{{.CLIProxy.RequestTimeoutSeconds}}"></label>
+</div></section>
+<section><h2>Process</h2><div class="fields">
+  <label class="wide">Mode<select name="process_mode"><option value="standalone" {{if eq .Process.Mode "standalone"}}selected{{end}}>Standalone: connect to a running CLIProxyAPI</option><option value="managed" {{if eq .Process.Mode "managed"}}selected{{end}}>Managed: start CLIProxyAPI when it is not running</option></select></label>
+  <label class="wide">Executable<input name="executable_path" value="{{.Process.ExecutablePath}}" placeholder="C:\CPA\CLIProxyAPI\cli-proxy-api.exe"></label>
+  <label class="wide">Working folder<input name="working_directory" value="{{.Process.WorkingDirectory}}" placeholder="Folder of the executable"></label>
+  <label class="wide">Arguments, one per line<textarea name="arguments" rows="2">{{$d.Arguments}}</textarea></label>
+  <label class="check"><input type="checkbox" name="auto_start" {{if .Process.AutoStart}}checked{{end}}> Start it with Quota Manager</label>
+  <label class="check"><input type="checkbox" name="auto_restart" {{if .Process.AutoRestart}}checked{{end}}> Restart it after a crash</label>
+  <label class="check"><input type="checkbox" name="stop_on_exit" {{if .Process.StopManagedProcessOnExit}}checked{{end}}> Stop it when Quota Manager stops</label>
+  <label>Startup timeout (seconds)<input name="startup_timeout" type="number" min="1" max="600" required value="{{.Process.StartupTimeoutSeconds}}"></label>
+  <label>Restart attempts<input name="max_restarts" type="number" min="0" max="100" required value="{{.Process.MaxRestartAttempts}}"></label>
+</div></section>
+<section><h2>Application</h2><div class="fields">
+  <label class="check"><input type="checkbox" name="dashboard_enabled" {{if .Dashboard.Enabled}}checked{{end}}> Start this dashboard with Quota Manager</label>
+  <label>Dashboard port<input name="dashboard_port" type="number" min="1" max="65535" required value="{{.Dashboard.Port}}"></label>
+  <label>Log level<select name="log_level">{{$l := .Logging.Level}}<option {{if eq $l "debug"}}selected{{end}}>debug</option><option {{if eq $l "info"}}selected{{end}}>info</option><option {{if eq $l "warn"}}selected{{end}}>warn</option><option {{if eq $l "error"}}selected{{end}}>error</option></select></label>
+  <label>Keep history (days)<input name="retention_days" type="number" min="1" max="3650" required value="{{.Storage.RetentionDays}}"></label>
+</div></section>
+<div class="buttons"><button>Save system settings</button></div></form>
+<section><h2>Windows startup</h2><p>{{if $d.Autostart}}Quota Manager starts at logon through {{$d.Autostart}}.{{else}}Quota Manager does not start at logon.{{end}}</p>
+<button type="button" class="quiet" hx-post="/autostart" hx-target="#flash" hx-vals='{"enable":"{{if $d.Autostart}}false{{else}}true{{end}}"}'>{{if $d.Autostart}}Turn off{{else}}Turn on{{end}} startup at logon</button>
+<p class="muted">Configuration file: <span class="id">{{$d.Path}}</span></p></section>
+{{end}}{{end}}

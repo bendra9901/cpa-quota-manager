@@ -1,0 +1,13 @@
+{{define "live"}}{{with .Data}}
+<form class="filters" method="get" action="/analytics">
+  <label>Period<select name="range"><option value="1" {{if eq .Range "1"}}selected{{end}}>Last 24 hours</option><option value="7" {{if eq .Range "7"}}selected{{end}}>Last 7 days</option><option value="30" {{if eq .Range "30"}}selected{{end}}>Last 30 days</option><option value="90" {{if eq .Range "90"}}selected{{end}}>Last 90 days</option><option value="custom" {{if eq .Range "custom"}}selected{{end}}>Dates below</option></select></label>
+  <label>From<input type="date" name="from" value="{{.From}}"></label><label>To<input type="date" name="to" value="{{.To}}"></label>
+  {{$sel := .Account}}<label>Account<select name="account"><option value="">All accounts</option>{{range .Accounts}}<option value="{{.ID}}" {{if eq .ID $sel}}selected{{end}}>{{.DisplayName}}</option>{{end}}</select></label>
+  <button>Apply</button></form>
+{{if .Skipped}}<p class="notice">The charts show the first 8 accounts. {{.Skipped}} more can be viewed with the account filter.</p>{{end}}
+<section><h2>5-hour usage</h2><div class="{{if gt (len .Five) 1}}multiples{{end}}">{{range .Five}}{{template "chart" .}}{{else}}<p class="muted">No accounts yet.</p>{{end}}</div></section>
+<section>{{template "chart" .Seven}}</section>
+<section><h2>Cooldowns</h2>{{template "cooldowns" .Cooldowns}}</section>
+<section><h2>State changes</h2>{{template "transitions" .Transitions}}</section>
+<section><details><summary>Readings ({{len .Snapshots}} newest of {{.Total}})</summary><div class="scroll"><table><thead><tr><th>Time</th><th>Account</th><th>5-hour</th><th>7-day</th><th>State</th><th>Reason</th></tr></thead><tbody>{{range .Snapshots}}<tr><td class="nowrap">{{when .At}}</td><td class="id">{{.AccountID}}</td><td>{{pctp .FiveUtil}}</td><td>{{pctp .SevenUtil}}</td><td>{{template "state" .State}}</td><td>{{.Reason}}</td></tr>{{end}}</tbody></table></div></details></section>
+{{end}}{{end}}
