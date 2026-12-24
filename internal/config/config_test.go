@@ -112,3 +112,13 @@ func TestLiveReloadKeepsLastValidConfig(t *testing.T) {
 		t.Fatal("the same broken file must be reported once")
 	}
 }
+
+func TestProcessPathsMustBeLocalAndAbsolute(t *testing.T) {
+	for path, ok := range map[string]bool{`C:\CPA\cli-proxy-api.exe`: true, `cli-proxy-api.exe`: false, `\\server\share\x.exe`: false, `//server/share/x.exe`: false, `\x.exe`: false} {
+		c := Default()
+		c.Process.Mode, c.Process.ExecutablePath = ProcessManaged, path
+		if err := c.Validate(); (err == nil) != ok {
+			t.Errorf("%s: %v", path, err)
+		}
+	}
+}

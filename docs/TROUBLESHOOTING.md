@@ -57,7 +57,10 @@ Sudah ada instance yang berjalan. Pakai `status` dan `stop`.
 Buka log yang disebut dalam pesan, atau jalankan `cpa-quota-manager start` tanpa `--background` untuk melihat galatnya langsung. Cek konfigurasi dengan `config validate`.
 
 **Dashboard menampilkan halaman akses ditolak**
-Buka tautan dari `cpa-quota-manager dashboard`. Cookie berlaku per browser.
+Tautan akses hanya berlaku sekali, dan sesi berakhir setelah 12 jam atau saat dashboard berhenti. Jalankan `cpa-quota-manager dashboard` untuk tautan baru. Alamat `127.0.0.1:8318` langsung memang selalu ditolak.
+
+**Tautan `….localhost` tidak terbuka**
+Chrome, Edge, dan Firefox mengenali nama itu tanpa pengaturan. Bila browser Anda memakai proxy, kecualikan `*.localhost`.
 
 **Port 8318 terpakai**
 `cpa-quota-manager config set dashboard.port 8320`, lalu jalankan `dashboard` lagi.

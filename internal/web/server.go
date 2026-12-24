@@ -3,10 +3,7 @@ package web
 
 import (
 	"bytes"
-	"crypto/hmac"
-	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"html/template"
@@ -14,41 +11,72 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"cpa-quota-manager/internal/app"
 	"cpa-quota-manager/internal/config"
 	"cpa-quota-manager/internal/logging"
 	"cpa-quota-manager/internal/quota"
+	"cpa-quota-manager/internal/security"
 	"cpa-quota-manager/internal/storage"
 	webui "cpa-quota-manager/web"
 )
 
 const cookieName = "cpaqm_session"
 
-type server struct {
-	app     *app.App
-	session string
+// sessionTTL ends a browser session; stopping the dashboard ends all of them.
+const sessionTTL = 12 * time.Hour
+
+type session struct {
 	csrf    string
-	pages   map[string]*template.Template
+	expires time.Time
 }
 
-func derive(token, purpose string) string {
-	m := hmac.New(sha256.New, []byte(token))
-	m.Write([]byte(purpose))
-	return hex.EncodeToString(m.Sum(nil))
+type server struct {
+	app   *app.App
+	pages map[string]*template.Template
+
+	mu       sync.Mutex
+	sessions map[string]session
+}
+
+func (s *server) signIn() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for id, v := range s.sessions {
+		if now.After(v.expires) {
+			delete(s.sessions, id)
+		}
+	}
+	id := security.NewToken()
+	s.sessions[id] = session{security.NewToken(), now.Add(sessionTTL)}
+	return id
+}
+
+// csrf returns the token of the request's session, or "" without a session.
+func (s *server) csrf(r *http.Request) string {
+	c, err := r.Cookie(cookieName)
+	if err != nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if v, ok := s.sessions[c.Value]; ok && time.Now().Before(v.expires) {
+		return v.csrf
+	}
+	return ""
 }
 
 // Handler builds the dashboard. Every route except /login and the static
-// assets requires the session cookie, which only the access link can set.
-func Handler(a *app.App) (http.Handler, error) {
-	token, err := a.DashboardToken()
-	if err != nil {
-		return nil, err
-	}
-	s := &server{app: a, session: derive(token, "session"), csrf: derive(token, "csrf"), pages: map[string]*template.Template{}}
+// assets requires a session, which only a one-time access link can open, and is served
+// under name only.
+func Handler(a *app.App, name string) (http.Handler, error) {
+	s := &server{app: a, sessions: map[string]session{}, pages: map[string]*template.Template{}}
 	base, err := template.New("").Funcs(funcs).ParseFS(webui.FS, "templates/layout.html", "templates/partials.html")
 	if err != nil {
 		return nil, err
@@ -93,25 +121,26 @@ func Handler(a *app.App) (http.Handler, error) {
 	})
 	root.Handle("GET /favicon.ico", http.RedirectHandler("/static/icon.svg", http.StatusFound))
 	root.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
-		if subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("key")), []byte(token)) != 1 {
+		if hostname(r) != name || !a.RedeemDashboardKey(r.URL.Query().Get("key")) {
 			s.denied(w)
 			return
 		}
-		http.SetCookie(w, &http.Cookie{Name: cookieName, Value: s.session, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 180 * 24 * 3600})
+		http.SetCookie(w, &http.Cookie{Name: cookieName, Value: s.signIn(), Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
+		w.Header().Set("Cache-Control", "no-store")
 		// A same-origin hop, because Strict cookies are withheld when the link
 		// was opened from another site.
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/"><title>Opening dashboard</title><a href="/">Open the dashboard</a>`)
 	})
 	root.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie(cookieName)
-		if err != nil || subtle.ConstantTimeCompare([]byte(c.Value), []byte(s.session)) != 1 {
+		csrf := s.csrf(r)
+		if hostname(r) != name || csrf == "" {
 			s.denied(w)
 			return
 		}
 		if r.Method == http.MethodPost {
 			r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-			if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-CSRF-Token")), []byte(s.csrf)) != 1 {
+			if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-CSRF-Token")), []byte(csrf)) != 1 {
 				http.Error(w, "missing or invalid CSRF token; reload the page", http.StatusForbidden)
 				return
 			}
@@ -120,17 +149,14 @@ func Handler(a *app.App) (http.Handler, error) {
 		private.ServeHTTP(w, r)
 	})
 
-	return hardened(http.NewCrossOriginProtection().Handler(root)), nil
+	return hardened(name, http.NewCrossOriginProtection().Handler(root)), nil
 }
 
 // hardened rejects foreign Host headers (DNS rebinding) and sets strict headers.
-func hardened(next http.Handler) http.Handler {
+func hardened(name string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host := r.Host
-		if h, _, err := net.SplitHostPort(host); err == nil {
-			host = h
-		}
-		if !config.IsLoopbackHost(strings.Trim(host, "[]")) {
+		// Plain loopback addresses only ever get the "access link needed" page.
+		if host := hostname(r); host != name && !config.IsLoopbackHost(host) {
 			http.Error(w, "unexpected host", http.StatusMisdirectedRequest)
 			return
 		}
@@ -141,6 +167,14 @@ func hardened(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		next.ServeHTTP(w, r)
 	})
+}
+
+func hostname(r *http.Request) string {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.ToLower(strings.Trim(host, "[]"))
 }
 
 func (s *server) denied(w http.ResponseWriter) {
@@ -171,7 +205,7 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, name, title stri
 		nav = "accounts"
 	}
 	var buf bytes.Buffer
-	if err := s.pages[name].ExecuteTemplate(&buf, entry, page{title, nav, s.csrf, st, data}); err != nil {
+	if err := s.pages[name].ExecuteTemplate(&buf, entry, page{title, nav, s.csrf(r), st, data}); err != nil {
 		s.fail(w, err)
 		return
 	}
@@ -420,7 +454,7 @@ func (s *server) system(w http.ResponseWriter, r *http.Request) {
 	key, keyErr := s.app.Cfg.ManagementKey()
 	s.render(w, r, "system", "System settings", map[string]any{
 		"Config": c.Redacted(), "HasKey": key != "", "KeyError": keyErr != nil,
-		"Arguments": strings.Join(c.Process.Arguments, "\n"), "Autostart": app.DefaultAutostart.Status(), "Path": s.app.Cfg.Path(),
+		"Arguments": strings.Join(c.Process.Arguments, " "), "Autostart": app.DefaultAutostart.Status(), "Path": s.app.Cfg.Path(),
 	})
 }
 
@@ -513,22 +547,19 @@ func (s *server) postSystem(w http.ResponseWriter, r *http.Request) {
 	f := &form{r: r}
 	key := f.str("management_key")
 	err := s.app.Cfg.Update(func(c *config.Config) error {
-		// The stored key must not follow a changed address to another server.
+		// The key must not follow a changed address to another server.
 		if next := f.str("base_url"); origin(next) != origin(c.CLIProxy.BaseURL) {
+			if os.Getenv(config.EnvManagementKey) != "" {
+				return errors.New("the address cannot be changed here while " + config.EnvManagementKey + " supplies the key; use `config set cliproxy.base_url`")
+			}
 			if key == "" && c.CLIProxy.ManagementKey != "" {
 				return errors.New("enter the management key again when you change the CLIProxyAPI address")
 			}
 			c.CLIProxy.ManagementKey = ""
 		}
 		c.CLIProxy.BaseURL, c.CLIProxy.RequestTimeoutSeconds = f.str("base_url"), f.int("request_timeout")
+		// What gets executed is deliberately not editable from a browser.
 		p := &c.Process
-		p.Mode, p.ExecutablePath, p.WorkingDirectory = f.str("process_mode"), f.str("executable_path"), f.str("working_directory")
-		p.Arguments = []string{}
-		for _, a := range strings.Split(strings.ReplaceAll(f.r.PostFormValue("arguments"), "\r", ""), "\n") {
-			if a = strings.TrimSpace(a); a != "" {
-				p.Arguments = append(p.Arguments, a)
-			}
-		}
 		p.AutoStart, p.AutoRestart, p.StopManagedProcessOnExit = f.on("auto_start"), f.on("auto_restart"), f.on("stop_on_exit")
 		p.StartupTimeoutSeconds, p.MaxRestartAttempts = f.int("startup_timeout"), f.int("max_restarts")
 		c.Dashboard.Enabled, c.Dashboard.Port = f.on("dashboard_enabled"), f.int("dashboard_port")

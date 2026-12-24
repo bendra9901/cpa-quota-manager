@@ -7,10 +7,9 @@
   <label>Request timeout (seconds)<input name="request_timeout" type="number" min="1" max="300" required value="{{.CLIProxy.RequestTimeoutSeconds}}"></label>
 </div></section>
 <section><h2>Process</h2><div class="fields">
-  <label class="wide">Mode<select name="process_mode"><option value="standalone" {{if eq .Process.Mode "standalone"}}selected{{end}}>Standalone: connect to a running CLIProxyAPI</option><option value="managed" {{if eq .Process.Mode "managed"}}selected{{end}}>Managed: start CLIProxyAPI when it is not running</option></select></label>
-  <label class="wide">Executable<input name="executable_path" value="{{.Process.ExecutablePath}}" placeholder="C:\CPA\CLIProxyAPI\cli-proxy-api.exe"></label>
-  <label class="wide">Working folder<input name="working_directory" value="{{.Process.WorkingDirectory}}" placeholder="Folder of the executable"></label>
-  <label class="wide">Arguments, one per line<textarea name="arguments" rows="2">{{$d.Arguments}}</textarea></label>
+  <dl class="facts wide"><dt>Mode</dt><dd>{{if eq .Process.Mode "managed"}}Managed: starts CLIProxyAPI when it is not running{{else}}Standalone: connects to a running CLIProxyAPI{{end}}</dd>
+  {{with .Process.ExecutablePath}}<dt>Executable</dt><dd class="id">{{.}}</dd>{{end}}{{with .Process.WorkingDirectory}}<dt>Working folder</dt><dd class="id">{{.}}</dd>{{end}}{{with $d.Arguments}}<dt>Arguments</dt><dd class="id">{{.}}</dd>{{end}}</dl>
+  <p class="muted wide">For safety, what gets started can only be changed in a terminal, for example <code>cpa-quota-manager config set process.mode managed</code>.</p>
   <label class="check"><input type="checkbox" name="auto_start" {{if .Process.AutoStart}}checked{{end}}> Start it with Quota Manager</label>
   <label class="check"><input type="checkbox" name="auto_restart" {{if .Process.AutoRestart}}checked{{end}}> Restart it after a crash</label>
   <label class="check"><input type="checkbox" name="stop_on_exit" {{if .Process.StopManagedProcessOnExit}}checked{{end}}> Stop it when Quota Manager stops</label>

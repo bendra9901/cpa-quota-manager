@@ -138,7 +138,7 @@ File dibuat otomatis dengan nilai bawaan. Contohnya ada di [`configs/config.exam
 | `quota.retry_count` | `2` | Percobaan ulang per pembacaan |
 | `quota.max_concurrent_requests` | `2` | Akun yang diperiksa bersamaan |
 | `process.mode` | `standalone` | `managed`: jalankan CLIProxyAPI bila belum berjalan |
-| `process.executable_path` | kosong | Wajib untuk mode `managed` |
+| `process.executable_path` | kosong | Wajib untuk mode `managed`. Path lengkap di drive lokal |
 | `process.stop_managed_process_on_exit` | `false` | Hentikan CLIProxyAPI yang dijalankan program ini saat berhenti |
 | `dashboard.enabled` | `false` | Jalankan dashboard bersama mesin |
 | `dashboard.port` | `8318` | Port dashboard, hanya di loopback |
@@ -165,7 +165,13 @@ cpa-quota-manager config set process.mode managed
 cpa-quota-manager dashboard
 ```
 
-Perintah ini menyalakan dashboard di `127.0.0.1:8318` dan mencetak tautan akses. Buka tautan itu sekali di browser; sesudahnya cukup buka alamatnya. Jangan bagikan tautan tersebut, karena siapa pun di PC ini yang memilikinya dapat mengubah akun. Mesin pemantau harus sedang berjalan.
+Perintah ini menyalakan dashboard dan mencetak tautan akses seperti `http://cpaqm-….localhost:8318/login?key=…`.
+
+- Tautan hanya bisa dipakai **sekali**, dalam 10 menit. Untuk browser lain, jalankan perintahnya lagi.
+- Sesi berakhir setelah 12 jam atau saat dashboard berhenti. Nama host acak membuat cookie sesi tidak terkirim ke layanan lain di `127.0.0.1`.
+- Program yang dijalankan pada mode `managed` hanya dapat diubah lewat CLI atau file konfigurasi, tidak dari browser.
+
+Mesin pemantau harus sedang berjalan.
 
 ## Autostart
 

@@ -160,6 +160,11 @@ func (c Config) Validate() error {
 	if c.Process.Mode == ProcessManaged && c.Process.ExecutablePath == "" {
 		bad("process.executable_path is required in managed mode")
 	}
+	for name, p := range map[string]string{"executable_path": c.Process.ExecutablePath, "working_directory": c.Process.WorkingDirectory} {
+		if p != "" && (!filepath.IsAbs(p) || strings.HasPrefix(filepath.ToSlash(p), "//")) {
+			bad("process.%s must be a full path on a local drive", name)
+		}
+	}
 	rangeInt("process.startup_timeout_seconds", c.Process.StartupTimeoutSeconds, 1, 600)
 	rangeInt("process.max_restart_attempts", c.Process.MaxRestartAttempts, 0, 100)
 

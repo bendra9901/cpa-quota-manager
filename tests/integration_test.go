@@ -232,7 +232,11 @@ func TestDashboard(t *testing.T) {
 	u, _ := url.Parse(link)
 	base := "http://" + u.Host
 	jar, _ := cookiejar.New(nil)
-	c := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	// Browsers resolve *.localhost themselves; Go needs help.
+	dial := &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, network, "127.0.0.1:"+u.Port())
+	}}
+	c := &http.Client{Jar: jar, Timeout: 10 * time.Second, Transport: dial}
 	do := func(cl *http.Client, method, path string, form url.Values, h map[string]string) (int, string) {
 		t.Helper()
 		req, _ := http.NewRequest(method, base+path, strings.NewReader(form.Encode()))
@@ -257,7 +261,7 @@ func TestDashboard(t *testing.T) {
 		}
 		return resp.StatusCode, string(raw)
 	}
-	plain := &http.Client{}
+	plain := &http.Client{Transport: dial}
 	for _, p := range []string{"/", "/accounts", "/system", "/login?key=wrong", "/login"} {
 		if code, _ := do(plain, "GET", p, nil, nil); code != 401 {
 			t.Errorf("%s without a session: %d", p, code)
@@ -265,6 +269,15 @@ func TestDashboard(t *testing.T) {
 	}
 	if code, _ := do(c, "GET", u.RequestURI(), nil, nil); code != 200 {
 		t.Fatal("login", code)
+	}
+	if code, _ := do(plain, "GET", u.RequestURI(), nil, nil); code != 401 {
+		t.Error("an access link worked twice:", code)
+	}
+	if !strings.HasSuffix(u.Hostname(), ".localhost") {
+		t.Error("the session cookie would be shared with other local ports:", u.Host)
+	}
+	if code, _ := do(c, "GET", "/", nil, map[string]string{"Host": "127.0.0.1:" + u.Port()}); code != 401 {
+		t.Error("a session works outside its own host name:", code)
 	}
 	id := url.QueryEscape(e.accs[0].ID)
 	var body string
@@ -321,7 +334,7 @@ func TestDashboard(t *testing.T) {
 
 	// The stored key must not be sent to a new address without re-entry.
 	cur := e.cfg.Get()
-	sys := url.Values{"base_url": {"http://127.0.0.1:1"}, "request_timeout": {"30"}, "process_mode": {"standalone"}, "startup_timeout": {"60"}, "max_restarts": {"5"}, "dashboard_port": {u.Port()}, "log_level": {"debug"}, "retention_days": {"30"}}
+	sys := url.Values{"base_url": {"http://127.0.0.1:1"}, "request_timeout": {"30"}, "process_mode": {"managed"}, "executable_path": {`C:\Windows\System32\cmd.exe`}, "arguments": {"/c"}, "startup_timeout": {"60"}, "max_restarts": {"5"}, "dashboard_port": {u.Port()}, "log_level": {"debug"}, "retention_days": {"30"}}
 	if code, _ := do(c, "POST", "/system", sys, tok); code != 422 || e.cfg.Get().CLIProxy.BaseURL != cur.CLIProxy.BaseURL {
 		t.Error("address change without key", code)
 	}
@@ -329,6 +342,16 @@ func TestDashboard(t *testing.T) {
 	if code, b := do(c, "POST", "/system", sys, tok); code != 200 || e.cfg.Get().Logging.Level != "debug" {
 		t.Error(code, b)
 	}
+	if p := e.cfg.Get().Process; p.Mode != cur.Process.Mode || p.ExecutablePath != "" || len(p.Arguments) != 0 {
+		t.Errorf("the dashboard changed what gets executed: %+v", p)
+	}
+	t.Setenv(config.EnvManagementKey, secret)
+	sys.Set("base_url", "http://127.0.0.1:1")
+	sys.Set("management_key", "other")
+	if code, _ := do(c, "POST", "/system", sys, tok); code != 422 || e.cfg.Get().CLIProxy.BaseURL != cur.CLIProxy.BaseURL {
+		t.Error("the environment key can be redirected", code)
+	}
+	os.Unsetenv(config.EnvManagementKey)
 	if k, _ := e.cfg.ManagementKey(); k != secret {
 		t.Error("an empty key field must keep the stored key")
 	}
@@ -337,8 +360,15 @@ func TestDashboard(t *testing.T) {
 	if err := r.StopDashboard(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := http.Get(base); err == nil {
+	if _, err := plain.Get(base); err == nil {
 		t.Error("dashboard still answers")
+	}
+	if link, err = r.StartDashboard(); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := url.Parse(link)
+	if code, _ := do(c, "GET", "/", nil, map[string]string{"Host": again.Host}); code != 401 {
+		t.Error("a session survived a dashboard restart", code)
 	}
 	before, _ := r.Status()
 	_ = r.Poll()

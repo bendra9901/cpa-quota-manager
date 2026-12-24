@@ -131,12 +131,8 @@ func (a *App) startControl() (*control, error) {
 		reply(w, ok, err)
 	})
 	mux.HandleFunc("POST /dashboard/start", func(w http.ResponseWriter, r *http.Request) {
-		url, err := a.StartDashboard()
-		token := ""
-		if err == nil {
-			token, err = a.DashboardToken()
-		}
-		reply(w, map[string]string{"url": url + "/login?key=" + token}, err)
+		url, err := a.DashboardLink()
+		reply(w, map[string]string{"url": url}, err)
 	})
 	mux.HandleFunc("POST /dashboard/stop", func(w http.ResponseWriter, r *http.Request) {
 		a.StopDashboard()

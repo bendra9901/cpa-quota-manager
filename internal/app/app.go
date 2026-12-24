@@ -32,8 +32,7 @@ import (
 var Version = "dev"
 
 const (
-	metaProcess   = "managed_process"
-	metaDashboard = "dashboard_token"
+	metaProcess = "managed_process"
 )
 
 type App struct {
@@ -46,7 +45,8 @@ type App struct {
 	Log    *slog.Logger
 
 	// DashboardHandler builds the optional web UI; nil when not linked in.
-	DashboardHandler func(*App) (http.Handler, error)
+	// It must serve signed-in pages under the given host name only.
+	DashboardHandler func(a *App, name string) (http.Handler, error)
 
 	level   slog.LevelVar
 	logFile *logging.RotatingFile
@@ -58,6 +58,8 @@ type App struct {
 	dashMu   sync.Mutex
 	dashSrv  *http.Server
 	dashAddr string
+	dashName string               // random *.localhost name of this start
+	dashKeys map[string]time.Time // unused sign-in keys and their expiry
 
 	lastPrune time.Time
 }
@@ -235,25 +237,43 @@ func (a *App) DashboardURL() string {
 	return "http://" + a.dashAddr
 }
 
-// DashboardToken returns the persistent dashboard access token, creating it on
-// first use. It is stored DPAPI-encrypted: loopback ports are reachable by
-// every user of this PC, but only this Windows user can read the token.
-func (a *App) DashboardToken() (string, error) {
-	ctx := context.Background()
-	sealed, err := a.DB.Meta(ctx, metaDashboard)
+// loginTTL is how long an unused dashboard link stays valid.
+const loginTTL = 10 * time.Minute
+
+// DashboardLink starts the dashboard if needed and returns a link that signs
+// in one browser once. Loopback ports are reachable by every user of this PC,
+// so the key is only ever handed out over the authenticated control channel.
+func (a *App) DashboardLink() (string, error) {
+	if _, err := a.StartDashboard(); err != nil {
+		return "", err
+	}
+	a.dashMu.Lock()
+	defer a.dashMu.Unlock()
+	if a.dashSrv == nil {
+		return "", errors.New("the dashboard was stopped")
+	}
+	now := time.Now()
+	for k, expires := range a.dashKeys {
+		if now.After(expires) {
+			delete(a.dashKeys, k)
+		}
+	}
+	key := security.NewToken()
+	a.dashKeys[key] = now.Add(loginTTL)
+	_, port, err := net.SplitHostPort(a.dashAddr)
 	if err != nil {
 		return "", err
 	}
-	if sealed != "" {
-		if tok, err := security.Unprotect(sealed); err == nil {
-			return tok, nil
-		}
-	}
-	tok := security.NewToken()
-	if sealed, err = security.Protect(tok); err != nil {
-		return "", err
-	}
-	return tok, a.DB.SetMeta(ctx, metaDashboard, sealed)
+	return "http://" + net.JoinHostPort(a.dashName, port) + "/login?key=" + key, nil
+}
+
+// RedeemDashboardKey reports whether key is valid, and uses it up.
+func (a *App) RedeemDashboardKey(key string) bool {
+	a.dashMu.Lock()
+	defer a.dashMu.Unlock()
+	expires, ok := a.dashKeys[key]
+	delete(a.dashKeys, key)
+	return ok && time.Now().Before(expires)
 }
 
 // StartDashboard serves the web UI. It is idempotent.
@@ -267,7 +287,10 @@ func (a *App) StartDashboard() (string, error) {
 		return "", errors.New("this build has no dashboard")
 	}
 	d := a.Cfg.Get().Dashboard
-	handler, err := a.DashboardHandler(a)
+	// Browsers share cookies between all ports of one host. A name nobody else
+	// knows keeps the session cookie away from other services on this PC.
+	name := "cpaqm-" + security.NewToken()[:16] + ".localhost"
+	handler, err := a.DashboardHandler(a, name)
 	if err != nil {
 		return "", err
 	}
@@ -280,7 +303,7 @@ func (a *App) StartDashboard() (string, error) {
 		Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 32 << 10,
 	}
-	a.dashSrv, a.dashAddr = srv, addr
+	a.dashSrv, a.dashAddr, a.dashName, a.dashKeys = srv, addr, name, map[string]time.Time{}
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			a.Log.Error("dashboard stopped unexpectedly", "error", err)
@@ -294,7 +317,7 @@ func (a *App) StartDashboard() (string, error) {
 func (a *App) StopDashboard() {
 	a.dashMu.Lock()
 	srv := a.dashSrv
-	a.dashSrv = nil
+	a.dashSrv, a.dashKeys = nil, nil
 	a.dashMu.Unlock()
 	if srv == nil {
 		return
