@@ -63,7 +63,7 @@ Tautan akses hanya berlaku sekali, dan sesi berakhir setelah 12 jam atau saat da
 Chrome, Edge, dan Firefox mengenali nama itu tanpa pengaturan. Bila browser Anda memakai proxy, kecualikan `*.localhost`.
 
 **Port 8318 terpakai**
-`cpa-quota-manager config set dashboard.port 8320`, lalu jalankan `dashboard` lagi.
+Dashboard memerlukan port itu di `127.0.0.1` dan `[::1]`, dan menolak menyala bila salah satunya dipakai program lain. Ganti portnya: `cpa-quota-manager config set dashboard.port 8320`, lalu jalankan `dashboard` lagi.
 
 **Autostart tidak berjalan**
 Periksa `cpa-quota-manager autostart`. Task menyimpan lokasi `.exe`, jadi jalankan `autostart enable` lagi setelah file dipindah. Uji langsung:

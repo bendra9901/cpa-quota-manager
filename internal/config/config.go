@@ -184,8 +184,10 @@ func (c Config) Validate() error {
 	rangeInt("quota.retry_count", c.Quota.RetryCount, 0, 10)
 	rangeInt("quota.max_concurrent_requests", c.Quota.MaxConcurrentRequests, 1, 16)
 
-	if !IsLoopbackHost(c.Dashboard.Host) {
-		bad("dashboard.host must be a loopback address: the dashboard is for this PC only")
+	switch c.Dashboard.Host {
+	case "127.0.0.1", "::1", "localhost":
+	default:
+		bad("dashboard.host must be 127.0.0.1, ::1 or localhost: the dashboard is for this PC only")
 	}
 	rangeInt("dashboard.port", c.Dashboard.Port, 1, 65535)
 	if c.Storage.Database == "" {

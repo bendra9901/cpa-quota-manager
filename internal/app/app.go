@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sys/windows"
+
 	"cpa-quota-manager/internal/cliproxy"
 	"cpa-quota-manager/internal/config"
 	"cpa-quota-manager/internal/logging"
@@ -276,6 +278,26 @@ func (a *App) RedeemDashboardKey(key string) bool {
 	return ok && time.Now().Before(expires)
 }
 
+// listenLoopback claims the port on both loopback addresses. A *.localhost name
+// may resolve to either, so an address left free would let another user of this
+// PC wait there for the sign-in key. Only a missing IPv6 stack is tolerated.
+func listenLoopback(port int) ([]net.Listener, error) {
+	p := strconv.Itoa(port)
+	v4, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", p))
+	if err != nil {
+		return nil, err
+	}
+	v6, err := net.Listen("tcp6", net.JoinHostPort("::1", p))
+	switch {
+	case err == nil:
+		return []net.Listener{v4, v6}, nil
+	case errors.Is(err, windows.WSAEADDRNOTAVAIL), errors.Is(err, windows.WSAEAFNOSUPPORT):
+		return []net.Listener{v4}, nil
+	}
+	v4.Close()
+	return nil, fmt.Errorf("another program may be using the dashboard port: %w", err)
+}
+
 // StartDashboard serves the web UI. It is idempotent.
 func (a *App) StartDashboard() (string, error) {
 	a.dashMu.Lock()
@@ -295,7 +317,7 @@ func (a *App) StartDashboard() (string, error) {
 		return "", err
 	}
 	addr := net.JoinHostPort(d.Host, strconv.Itoa(d.Port))
-	ln, err := net.Listen("tcp", addr)
+	listeners, err := listenLoopback(d.Port)
 	if err != nil {
 		return "", err
 	}
@@ -304,11 +326,20 @@ func (a *App) StartDashboard() (string, error) {
 		WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 32 << 10,
 	}
 	a.dashSrv, a.dashAddr, a.dashName, a.dashKeys = srv, addr, name, map[string]time.Time{}
-	go func() {
-		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			a.Log.Error("dashboard stopped unexpectedly", "error", err)
-		}
-	}()
+	for _, ln := range listeners {
+		go func() {
+			if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+				a.Log.Error("dashboard stopped unexpectedly", "error", err)
+				// Give up both addresses together, see listenLoopback.
+				srv.Close()
+				a.dashMu.Lock()
+				defer a.dashMu.Unlock()
+				if a.dashSrv == srv {
+					a.dashSrv, a.dashKeys = nil, nil
+				}
+			}
+		}()
+	}
 	a.Log.Info("dashboard started", "url", "http://"+addr)
 	return "http://" + addr, nil
 }

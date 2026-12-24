@@ -363,8 +363,25 @@ func TestDashboard(t *testing.T) {
 	if _, err := plain.Get(base); err == nil {
 		t.Error("dashboard still answers")
 	}
+	// A *.localhost name may resolve to either address, so both must be ours.
+	if squatter, err := net.Listen("tcp6", "[::1]:"+u.Port()); err != nil {
+		t.Log("no IPv6 loopback here:", err)
+	} else {
+		if link, err := r.StartDashboard(); err == nil {
+			t.Error("handed out a sign-in link while someone else holds [::1]:", link)
+		}
+		if conn, err := net.Dial("tcp4", "127.0.0.1:"+u.Port()); err == nil {
+			conn.Close()
+			t.Error("a failed start keeps the IPv4 port")
+		}
+		squatter.Close()
+	}
 	if link, err = r.StartDashboard(); err != nil {
 		t.Fatal(err)
+	}
+	if ln, err := net.Listen("tcp6", "[::1]:"+u.Port()); err == nil {
+		ln.Close()
+		t.Error("[::1] is left free for another program")
 	}
 	again, _ := url.Parse(link)
 	if code, _ := do(c, "GET", "/", nil, map[string]string{"Host": again.Host}); code != 401 {
