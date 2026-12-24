@@ -111,7 +111,12 @@ func (e *Engine) Cycle(ctx context.Context) (Result, error) {
 		}
 		sem <- struct{}{}
 		wg.Go(func() {
-			defer func() { <-sem }()
+			defer func() {
+				if p := recover(); p != nil {
+					readings[i].err = fmt.Errorf("internal error: %v", p)
+				}
+				<-sem
+			}()
 			readings[i].usage, readings[i].err = quota.Fetch(ctx, e.API, a.AuthIndex, cfg.RetryCount, e.RetryBackoff)
 		})
 	}

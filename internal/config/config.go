@@ -227,6 +227,11 @@ func DefaultPath() string {
 			return p
 		}
 	}
+	return UserPath()
+}
+
+// UserPath is the configuration in the per-user application data folder.
+func UserPath() string {
 	base, err := os.UserConfigDir()
 	if local := os.Getenv("LOCALAPPDATA"); local != "" {
 		base, err = local, nil

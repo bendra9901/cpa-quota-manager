@@ -1,12 +1,17 @@
 <#
 .SYNOPSIS
   Checks, tests and builds CPA Quota Manager into dist\.
+.DESCRIPTION
+  The plugin (a DLL) also needs a C compiler: gcc or clang in PATH, or
+  llvm-mingw in %LOCALAPPDATA%\Programs\llvm-mingw. Without one only the
+  program is built. -Package also makes the release archive.
 .EXAMPLE
-  .\scripts\build-windows.ps1 -Version 1.0.0 -Arm64
+  .\scripts\build-windows.ps1 -Version 1.1.0 -Package
 #>
 param(
-    [ValidatePattern('^[0-9A-Za-z.\-]+$')][string]$Version = '1.0.0',
+    [ValidatePattern('^[0-9A-Za-z.\-]+$')][string]$Version = '1.1.0',
     [switch]$Arm64,
+    [switch]$Package,
     [switch]$SkipTests
 )
 $ErrorActionPreference = 'Stop'
@@ -23,7 +28,11 @@ function Invoke-Checked([string]$What, [scriptblock]$Command) {
     if ($LASTEXITCODE -ne 0) { throw "$What failed (exit code $LASTEXITCODE)" }
 }
 
-$saved = $env:GOOS, $env:GOARCH, $env:CGO_ENABLED
+$cc = Join-Path $env:LOCALAPPDATA 'Programs\llvm-mingw\bin\x86_64-w64-mingw32-clang.exe'
+if (-not (Test-Path $cc)) { $cc = (Get-Command x86_64-w64-mingw32-gcc, gcc, clang -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
+if (-not $cc -and $Package) { throw 'A release needs the plugin, and the plugin needs a C compiler (see README).' }
+
+$saved = $env:GOOS, $env:GOARCH, $env:CGO_ENABLED, $env:CC
 Push-Location $root
 try {
     $env:CGO_ENABLED = '0'
@@ -45,10 +54,34 @@ try {
             & $go build -trimpath -ldflags "-s -w -X cpa-quota-manager/internal/app.Version=$Version" -o $out ./cmd/cpa-quota-manager
         }
     }
+    if ($cc) {
+        $env:GOARCH, $env:CGO_ENABLED, $env:CC = 'amd64', '1', $cc
+        $out = Join-Path $dist 'cpa-quota-manager.dll'
+        Invoke-Checked 'build plugin windows/amd64' {
+            & $go build -buildmode=c-shared -trimpath -ldflags "-s -w -X cpa-quota-manager/internal/app.Version=$Version" -o $out ./cmd/cpa-quota-manager-plugin
+        }
+        Remove-Item (Join-Path $dist 'cpa-quota-manager.h')
+    } else {
+        Write-Warning 'No C compiler was found; the plugin was not built.'
+    }
     Copy-Item configs\config.example.json, README.md $dist -Force
+    if ($Package) {
+        $name = "cpa-quota-manager-$Version-windows-amd64"
+        $stage = Join-Path $dist $name
+        if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+        New-Item -ItemType Directory "$stage\dist" | Out-Null
+        Copy-Item Install.cmd, README.md, README.en.md, LICENSE, THIRD_PARTY_NOTICES.md, docs, scripts $stage -Recurse
+        Remove-Item "$stage\scripts\build-windows.ps1"
+        foreach ($f in 'cpa-quota-manager.exe', 'cpa-quota-manager.dll', 'config.example.json') { Copy-Item (Join-Path $dist $f) "$stage\dist" }
+        Compress-Archive $stage "$dist\$name.zip" -Force
+        Remove-Item $stage -Recurse -Force
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $hash = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes("$dist\$name.zip"))).Replace('-', '').ToLower()
+        [IO.File]::WriteAllText("$dist\$name.zip.sha256", "$hash  $name.zip`n")
+    }
     Get-ChildItem $dist -File | Select-Object Name, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 2) } } | Format-Table -AutoSize
 }
 finally {
-    $env:GOOS, $env:GOARCH, $env:CGO_ENABLED = $saved
+    $env:GOOS, $env:GOARCH, $env:CGO_ENABLED, $env:CC = $saved
     Pop-Location
 }

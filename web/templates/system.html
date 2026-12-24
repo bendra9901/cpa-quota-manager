@@ -6,7 +6,7 @@
   {{if $d.KeyError}}<p class="notice bad">The stored key cannot be decrypted by this Windows user. Enter it again.</p>{{end}}
   <label>Request timeout (seconds)<input name="request_timeout" type="number" min="1" max="300" required value="{{.CLIProxy.RequestTimeoutSeconds}}"></label>
 </div></section>
-<section><h2>Process</h2><div class="fields">
+{{if not $.Status.Plugin}}<section><h2>Process</h2><div class="fields">
   <dl class="facts wide"><dt>Mode</dt><dd>{{if eq .Process.Mode "managed"}}Managed: starts CLIProxyAPI when it is not running{{else}}Standalone: connects to a running CLIProxyAPI{{end}}</dd>
   {{with .Process.ExecutablePath}}<dt>Executable</dt><dd class="id">{{.}}</dd>{{end}}{{with .Process.WorkingDirectory}}<dt>Working folder</dt><dd class="id">{{.}}</dd>{{end}}{{with $d.Arguments}}<dt>Arguments</dt><dd class="id">{{.}}</dd>{{end}}</dl>
   <p class="muted wide">For safety, what gets started can only be changed in a terminal, for example <code>cpa-quota-manager config set process.mode managed</code>.</p>
@@ -16,14 +16,15 @@
   <label>Startup timeout (seconds)<input name="startup_timeout" type="number" min="1" max="600" required value="{{.Process.StartupTimeoutSeconds}}"></label>
   <label>Restart attempts<input name="max_restarts" type="number" min="0" max="100" required value="{{.Process.MaxRestartAttempts}}"></label>
 </div></section>
-<section><h2>Application</h2><div class="fields">
+{{end}}<section><h2>Application</h2><div class="fields">
   <label class="check"><input type="checkbox" name="dashboard_enabled" {{if .Dashboard.Enabled}}checked{{end}}> Start this dashboard with Quota Manager</label>
   <label>Dashboard port<input name="dashboard_port" type="number" min="1" max="65535" required value="{{.Dashboard.Port}}"></label>
   <label>Log level<select name="log_level">{{$l := .Logging.Level}}<option {{if eq $l "debug"}}selected{{end}}>debug</option><option {{if eq $l "info"}}selected{{end}}>info</option><option {{if eq $l "warn"}}selected{{end}}>warn</option><option {{if eq $l "error"}}selected{{end}}>error</option></select></label>
   <label>Keep history (days)<input name="retention_days" type="number" min="1" max="3650" required value="{{.Storage.RetentionDays}}"></label>
 </div></section>
 <div class="buttons"><button>Save system settings</button></div></form>
-<section><h2>Windows startup</h2><p>{{if $d.Autostart}}Quota Manager starts at logon through {{$d.Autostart}}.{{else}}Quota Manager does not start at logon.{{end}}</p>
-<button type="button" class="quiet" hx-post="/autostart" hx-target="#flash" hx-vals='{"enable":"{{if $d.Autostart}}false{{else}}true{{end}}"}'>{{if $d.Autostart}}Turn off{{else}}Turn on{{end}} startup at logon</button>
+<section><h2>Windows startup</h2>{{if $.Status.Plugin}}<p>Quota Manager runs inside CLIProxyAPI as a plugin and starts and stops with it. Accounts over a limit are skipped; they are not disabled in CLIProxyAPI.</p>
+{{else}}<p>{{if $d.Autostart}}Quota Manager starts at logon through {{$d.Autostart}}.{{else}}Quota Manager does not start at logon.{{end}}</p>
+<button type="button" class="quiet" hx-post="/autostart" hx-target="#flash" hx-vals='{"enable":"{{if $d.Autostart}}false{{else}}true{{end}}"}'>{{if $d.Autostart}}Turn off{{else}}Turn on{{end}} startup at logon</button>{{end}}
 <p class="muted">Configuration file: <span class="id">{{$d.Path}}</span></p></section>
 {{end}}{{end}}

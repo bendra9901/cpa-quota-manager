@@ -401,6 +401,9 @@ func (c *cmd) status(args []string) error {
 		if s.Process.Owned {
 			proc += fmt.Sprintf(" (process %d, started by Quota Manager)", s.Process.PID)
 		}
+		if s.Plugin {
+			proc = "plugin inside CLIProxyAPI (accounts are skipped, not disabled)"
+		}
 		row("Process mode", proc)
 		n := s.Accounts
 		row("Accounts", fmt.Sprintf("%d total: %d active, %d cooldown, %d disabled, %d unknown/error; %d approaching a limit", n.Total, n.Active, n.Cooldown, n.Disabled, n.Problem, n.Approaching))

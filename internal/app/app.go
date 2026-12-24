@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"cpa-quota-manager/internal/backend"
 	"cpa-quota-manager/internal/cliproxy"
 	"cpa-quota-manager/internal/config"
 	"cpa-quota-manager/internal/logging"
@@ -44,12 +45,15 @@ type App struct {
 	Client *cliproxy.Client
 	Engine *rotation.Engine
 	Sched  *scheduler.Scheduler
-	Proc   *process.Manager
+	Proc   *process.Manager // nil in the plugin
 	Log    *slog.Logger
 
 	// DashboardHandler builds the optional web UI; nil when not linked in.
 	// It must serve signed-in pages under the given host name only.
 	DashboardHandler func(a *App, name string) (http.Handler, error)
+
+	backend  *backend.Backend
+	embedded bool // runs inside CLIProxyAPI as a plugin
 
 	level   slog.LevelVar
 	logFile *logging.RotatingFile
@@ -113,11 +117,42 @@ func Open(cfg *config.Manager, console io.Writer) (*App, error) {
 		key, keyErr := cfg.ManagementKey()
 		return cliproxy.Settings{BaseURL: c.BaseURL, Key: key, KeyErr: keyErr, Timeout: time.Duration(c.RequestTimeoutSeconds) * time.Second}
 	})
-	a.Engine = rotation.New(func() config.Quota { return cfg.Get().Quota }, a.Client, a.DB, a.Log)
+	a.backend, err = backend.New(context.Background(), a.Client, a.DB, func() bool {
+		return a.Engine.Observe || cfg.Get().Quota.MonitorOnly
+	})
+	if err != nil {
+		a.DB.Close()
+		logFile.Close()
+		return nil, err
+	}
+	a.Engine = rotation.New(func() config.Quota { return cfg.Get().Quota }, a.backend, a.DB, a.Log)
 	a.Sched = scheduler.New(a.Engine.Cycle, func() time.Duration {
 		return time.Duration(cfg.Get().Quota.PollIntervalMinutes) * time.Minute
 	}, a.Log)
 	return a, nil
+}
+
+// Embed prepares the app to run inside CLIProxyAPI. Accounts are not disabled;
+// skip receives the accounts CLIProxyAPI must not pick, now and on each change.
+func (a *App) Embed(skip func(ids []string)) {
+	a.embedded = true
+	a.backend.Embed(skip)
+}
+
+// Embedded reports whether the app runs inside CLIProxyAPI.
+func (a *App) Embedded() bool { return a.embedded }
+
+// safely keeps a bug in this program from taking CLIProxyAPI down with it. The
+// standalone program may crash, which leaves a trace in crash.log.
+func (a *App) safely(f func()) {
+	if a.embedded {
+		defer func() {
+			if p := recover(); p != nil {
+				a.Log.Error("internal error", "error", p, "stack", string(debug.Stack()))
+			}
+		}()
+	}
+	f()
 }
 
 // Close releases files. Call it after Run has returned.
@@ -151,15 +186,12 @@ func (a *App) Run(ctx context.Context, opt Options) error {
 		return fmt.Errorf("start control channel: %w", err)
 	}
 	defer ctl.close()
-	if a.cpaLog, err = logging.OpenRotating(ProxyLogPath(a.Cfg)); err != nil {
-		return err
-	}
 
 	if ctl.unclean {
 		a.Engine.Event(ctx, slog.LevelWarn, "app.interrupted", "", "the previous run ended without a normal stop: it was killed or crashed (see crash.log), or Windows shut down")
 	}
 	prev := a.Cfg.Get()
-	a.Engine.Event(ctx, slog.LevelInfo, "app.started", "", fmt.Sprintf("Quota Manager %s started (process %d, monitor only: %v)", Version, os.Getpid(), opt.MonitorOnly || prev.Quota.MonitorOnly))
+	a.Engine.Event(ctx, slog.LevelInfo, "app.started", "", fmt.Sprintf("Quota Manager %s started (process %d, monitor only: %v, plugin: %v)", Version, os.Getpid(), opt.MonitorOnly || prev.Quota.MonitorOnly, a.embedded))
 
 	var cfgMu sync.Mutex
 	a.Cfg.OnChange(func() {
@@ -171,7 +203,8 @@ func (a *App) Run(ctx context.Context, opt Options) error {
 		if prev.Dashboard != next.Dashboard {
 			// Asynchronous: the request that saved the setting may itself be
 			// served by the dashboard that is about to restart.
-			go a.applyDashboard(prev.Dashboard, next.Dashboard)
+			from := prev.Dashboard
+			go a.safely(func() { a.applyDashboard(from, next.Dashboard) })
 		}
 		prev = next
 		a.Sched.Changed()
@@ -191,6 +224,47 @@ func (a *App) Run(ctx context.Context, opt Options) error {
 			return
 		}
 		a.Engine.Event(ctx, slog.LevelWarn, "cliproxy.disconnected", "", fmt.Sprintf("CLIProxyAPI is not available: %v", err))
+	}
+	if !a.embedded {
+		if err := a.setupProcess(ctx); err != nil {
+			return err
+		}
+	}
+
+	if opt.Dashboard || prev.Dashboard.Enabled {
+		if _, err := a.StartDashboard(); err != nil {
+			a.Log.Error("dashboard not started; monitoring continues", "error", err)
+		}
+	}
+
+	var wg sync.WaitGroup
+	if a.Proc != nil {
+		wg.Go(func() { a.Proc.Run(ctx) })
+	}
+	wg.Go(func() {
+		for ctx.Err() == nil {
+			a.safely(func() { a.Sched.Run(ctx) })
+			select {
+			case <-ctx.Done():
+			case <-time.After(5 * time.Second):
+			}
+		}
+	})
+	wg.Wait()
+
+	a.StopDashboard()
+	if a.Proc != nil {
+		a.Proc.Shutdown()
+	}
+	a.Engine.Event(context.WithoutCancel(ctx), slog.LevelInfo, "app.stopped", "", "Quota Manager stopped; account states are preserved")
+	return nil
+}
+
+// setupProcess prepares starting and supervising CLIProxyAPI.
+func (a *App) setupProcess(ctx context.Context) error {
+	var err error
+	if a.cpaLog, err = logging.OpenRotating(ProxyLogPath(a.Cfg)); err != nil {
+		return err
 	}
 	a.Proc = &process.Manager{
 		Config: func() config.Process { return a.Cfg.Get().Process },
@@ -212,21 +286,6 @@ func (a *App) Run(ctx context.Context, opt Options) error {
 		Output:  a.cpaLog,
 		Backoff: 2 * time.Second,
 	}
-
-	if opt.Dashboard || prev.Dashboard.Enabled {
-		if _, err := a.StartDashboard(); err != nil {
-			a.Log.Error("dashboard not started; monitoring continues", "error", err)
-		}
-	}
-
-	var wg sync.WaitGroup
-	wg.Go(func() { a.Proc.Run(ctx) })
-	wg.Go(func() { a.Sched.Run(ctx) })
-	wg.Wait()
-
-	a.StopDashboard()
-	a.Proc.Shutdown()
-	a.Engine.Event(context.WithoutCancel(ctx), slog.LevelInfo, "app.stopped", "", "Quota Manager stopped; account states are preserved")
 	return nil
 }
 
@@ -409,6 +468,7 @@ type Counts struct {
 // Status is the overall application status.
 type Status struct {
 	Running      bool             `json:"running"`
+	Plugin       bool             `json:"plugin"` // runs inside CLIProxyAPI
 	PID          int              `json:"pid,omitempty"`
 	Version      string           `json:"version"`
 	StartedAt    time.Time        `json:"started_at,omitzero"`
@@ -459,7 +519,12 @@ func (a *App) Status(ctx context.Context) (Status, error) {
 	if a.running {
 		s.Running, s.PID, s.StartedAt = true, os.Getpid(), a.started
 		s.Sync = a.Sched.Status()
-		s.Process = a.Proc.Status()
+		s.Plugin = a.embedded
+		if a.Proc != nil {
+			s.Process = a.Proc.Status()
+		} else {
+			s.Process = process.Status{Mode: "plugin"}
+		}
 		s.ProxyAPI, s.ProxyVersion = a.Client.Info()
 		s.DashboardURL = a.DashboardURL()
 	}

@@ -10,7 +10,8 @@
 param(
     [string]$InstallDir,
     [switch]$AddToPath,
-    [switch]$Autostart
+    [switch]$Autostart,
+    [switch]$Quiet
 )
 . (Join-Path $PSScriptRoot 'common.ps1')
 if (-not $InstallDir) { $InstallDir = $DefaultInstallDir }
@@ -26,7 +27,7 @@ $exe = Join-Path $InstallDir 'cpa-quota-manager.exe'
 $wasRunning = $false
 if (Test-Path $exe) {
     $state = & $exe status --json | ConvertFrom-Json
-    $wasRunning = [bool]$state.running
+    $wasRunning = [bool]($state.running -and -not $state.plugin)
     if ($wasRunning) { Invoke-QuotaManager $exe 'stop' }
 }
 New-Item -ItemType Directory -Force $InstallDir | Out-Null
@@ -54,6 +55,7 @@ if ($Autostart) { Invoke-QuotaManager $exe 'autostart', 'enable' }
 if ($wasRunning) { Invoke-QuotaManager $exe 'start', '--background' }
 
 Write-Host "`nInstalled: $exe"
+if ($Quiet) { return }
 Write-Host 'Next steps:'
 Write-Host "  & '$exe' config set-key"
 Write-Host "  & '$exe' start --background --monitor-only"

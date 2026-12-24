@@ -110,6 +110,10 @@ func (a *App) startControl() (*control, error) {
 		reply(w, s, err)
 	})
 	mux.HandleFunc("POST /stop", func(w http.ResponseWriter, r *http.Request) {
+		if a.embedded {
+			reply(w, nil, errors.New("Quota Manager runs inside CLIProxyAPI as a plugin and stops with it; to switch it off, set plugins.configs.cpa-quota-manager.enabled to false in CLIProxyAPI's config.yaml"))
+			return
+		}
 		reply(w, ok, nil)
 		go a.Stop()
 	})

@@ -8,6 +8,20 @@ cpa-quota-manager logs -n 50
 cpa-quota-manager logs --events
 ```
 
+## Plugin
+
+**`status` menampilkan `not running` padahal plugin sudah dipasang**
+Cari `cpa-quota-manager` di log CLIProxyAPI. Penyebab umum: `plugins.enabled` atau `enabled` milik plugin belum `true`, `dir` salah (path relatif dihitung dari folder kerja CPA), nama DLL diubah, atau CLIProxyAPI terlalu lama.
+
+**`the standalone Quota Manager is running`**
+Program mandiri masih aktif. Jalankan `cpa-quota-manager stop` dan `cpa-quota-manager autostart disable`; plugin mengambil alih dalam beberapa detik.
+
+**Akun dilewati, tetapi panel CLIProxyAPI menampilkannya aktif**
+Memang begitu: plugin tidak menonaktifkan akun. Lihat keadaannya dengan `cpa-quota-manager accounts` atau dashboard.
+
+**`auth_not_found: no auth available`**
+Semua akun sedang dilewati. Naikkan batas, atau aktifkan salah satu: `cpa-quota-manager accounts enable <akun>`.
+
 ## Koneksi
 
 **`no management key configured`**

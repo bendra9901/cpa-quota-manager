@@ -1,41 +1,89 @@
 # CPA Quota Manager
 
-Pendamping ringan untuk [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) di Windows. Program ini memantau pemakaian kuota 5 jam dan 7 hari pada setiap akun Claude OAuth, mengeluarkan akun dari rotasi saat batasnya tercapai, lalu mengaktifkannya lagi setelah kuotanya **terbukti** reset.
+[English](README.en.md)
 
-- Satu file `.exe` (±15 MB). Tidak perlu Docker, Node.js, atau hak administrator.
-- CLI adalah antarmuka utama. Dashboard web lokal bersifat opsional.
-- CLIProxyAPI tidak diubah: semua dilakukan lewat Management API resminya.
+Penjaga kuota Claude untuk [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) (CPA) di Windows. Akun Claude yang mencapai batas pemakaian 5 jam atau 7 hari (misalnya 60 % dan 80 %) otomatis dikeluarkan dari rotasi, lalu dipakai lagi setelah kuotanya **terbukti** reset.
+
+- **Plugin CPA** (disarankan): berjalan di dalam CLIProxyAPI, jadi tidak ada program kedua yang harus dinyalakan. Akun hanya dilewati, tidak dinonaktifkan.
+- **Program mandiri**: satu `.exe` di samping CLIProxyAPI, untuk versi CPA yang belum mendukung plugin.
+- Dashboard web lokal dan CLI untuk mengatur batas, melihat pemakaian, dan riwayat.
 - Token OAuth tidak pernah dibaca, disalin, atau dicatat. Management key disimpan terenkripsi dengan DPAPI.
 
-> [!WARNING]
-> Dalam mode biasa, program ini benar-benar menonaktifkan akun di CLIProxyAPI. Mulailah dengan `--monitor-only`: pemakaian dicatat, tetapi tidak ada akun yang diubah.
+> [!NOTE]
+> Proyek komunitas yang tidak berafiliasi dengan CLIProxyAPI maupun Anthropic.
 
-## Kebutuhan
+## Pasang sebagai plugin
 
-- Windows 10/11 atau Windows Server, x64 atau ARM64.
-- CLIProxyAPI dengan Management API aktif (secret key sudah diatur). Diverifikasi terhadap kode sumber v8.1.36; jalur `/v0/management` untuk versi lama juga didukung.
-- Go 1.27 atau lebih baru, hanya untuk build dari sumber.
+Kebutuhan: Windows 10/11 x64 dan CLIProxyAPI v8 yang *management secret key*-nya sudah diatur. Diuji dengan CLIProxyAPI v8.1.36.
 
-## Mulai cepat
+1. Unduh `cpa-quota-manager-…-windows-amd64.zip` dari [Releases](https://github.com/bendra9901/cpa-quota-manager/releases/latest), lalu ekstrak.
+2. Pastikan CLIProxyAPI sedang berjalan.
+3. Klik dua kali **`Install.cmd`**.
+
+Skrip menemukan CLIProxyAPI, meminta management key (password panel CPA), menyalin plugin, lalu bertanya sebelum menambahkan bagian `plugins` ke `config.yaml`. Cadangan `config.yaml` dibuat lebih dulu. CLIProxyAPI yang sedang berjalan langsung memuat plugin tanpa restart.
+
+Periksa hasilnya dan atur batas di dashboard:
 
 ```powershell
-# 1. Build (gofmt, vet, dan semua tes ikut dijalankan)
-powershell -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1
+cd "$env:LOCALAPPDATA\Programs\CPAQuotaManager"
+.\cpa-quota-manager status
+.\cpa-quota-manager dashboard
+```
 
-# 2. Pasang untuk user ini
+> [!TIP]
+> Ingin melihat dulu tanpa ada akun yang dikeluarkan? Jalankan `.\cpa-quota-manager config set quota.monitor_only true`.
+
+<details>
+<summary>Pasang plugin secara manual</summary>
+
+1. Jalankan `scripts\install.ps1`, lalu `cpa-quota-manager config set-key`.
+2. Salin `dist\cpa-quota-manager.dll` ke folder `plugins` di sebelah `cli-proxy-api.exe`. Nama file jangan diubah.
+3. Tambahkan ke `config.yaml` milik CLIProxyAPI:
+
+```yaml
+plugins:
+  enabled: true
+  dir: 'C:\path\ke\CLIProxyAPI\plugins'
+  configs:
+    cpa-quota-manager:
+      enabled: true
+      priority: 1
+      # opsional; bawaannya %LOCALAPPDATA%\CPAQuotaManager\config.json
+      # config_file: 'D:\cpa\quota\config.json'
+```
+
+</details>
+
+**Memperbarui:** jalankan `Install.cmd` versi baru, lalu restart CLIProxyAPI. **Mematikan:** ubah `enabled` milik `cpa-quota-manager` menjadi `false`; semua akun langsung kembali ke rotasi. **Mencopot:** hapus bagian itu dari `config.yaml`, hapus DLL-nya, lalu jalankan `scripts\uninstall.ps1`.
+
+## Plugin atau program mandiri?
+
+| | Plugin | Program mandiri |
+|---|---|---|
+| Yang harus menyala | CLIProxyAPI saja | CLIProxyAPI dan Quota Manager |
+| Akun di atas batas | dilewati saat CPA memilih akun | benar-benar dinonaktifkan di CPA |
+| Bila Quota Manager mati | hanya mati bersama CPA | batas tidak ditegakkan, akun nonaktif tetap nonaktif |
+| Perubahan pada CPA | bagian `plugins` di `config.yaml` | tidak ada |
+
+Keduanya memakai pengaturan, riwayat, CLI, dan dashboard yang sama, dan tidak bisa aktif bersamaan. Saat berpindah, cooldown yang sedang berjalan ikut diteruskan.
+
+Plugin berjalan di dalam proses CLIProxyAPI, seperti semua plugin CPA. Pasang hanya dari sumber yang Anda percaya, atau [build sendiri](#pengembangan).
+
+## Program mandiri
+
+> [!WARNING]
+> Program mandiri benar-benar menonaktifkan akun di CLIProxyAPI. Mulailah dengan `--monitor-only`: pemakaian dicatat, tetapi tidak ada akun yang diubah.
+
+```powershell
+# Dari folder hasil ekstrak
 powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -AddToPath
 
-# 3. Buka terminal baru, simpan management key CLIProxyAPI (input tidak ditampilkan)
+# Buka terminal baru
 cpa-quota-manager config set-key
-
-# 4. Baca kuota sekali tanpa menjalankan mesin pemantau dan tanpa mengubah akun
-cpa-quota-manager quota --refresh
-
-# 5. Pantau dulu tanpa mengubah akun
 cpa-quota-manager start --background --monitor-only
 cpa-quota-manager status
 
-# 6. Sudah yakin? Jalankan dengan penegakan batas
+# Sudah yakin? Jalankan dengan penegakan batas
 cpa-quota-manager stop
 cpa-quota-manager start --background
 ```
@@ -46,7 +94,8 @@ Management key adalah nilai asli yang Anda pakai untuk masuk ke panel CLIProxyAP
 
 | Keperluan | Perintah |
 |---|---|
-| Build | `.\scripts\build-windows.ps1 [-Version 1.0.0] [-Arm64] [-SkipTests]` |
+| Pasang plugin | `.\scripts\install-plugin.ps1 [-CLIProxyExe …] [-CLIProxyConfig …] [-Yes]` |
+| Build | `.\scripts\build-windows.ps1 [-Version 1.1.0] [-Arm64] [-Package] [-SkipTests]` |
 | Pasang / perbarui | `.\scripts\install.ps1 [-AddToPath] [-Autostart]` |
 | Copot | `.\scripts\uninstall.ps1 [-RemoveData] [-Force]` |
 | Mulai | `.\scripts\start.ps1 [-MonitorOnly] [-Dashboard]` atau `cpa-quota-manager start --background` |
@@ -172,11 +221,11 @@ Perintah ini menyalakan dashboard dan mencetak tautan akses seperti `http://cpaq
 - Sesi berakhir setelah 12 jam atau saat dashboard berhenti. Nama host acak membuat cookie sesi tidak terkirim ke layanan lain di `127.0.0.1`.
 - Program yang dijalankan pada mode `managed` hanya dapat diubah lewat CLI atau file konfigurasi, tidak dari browser.
 
-Mesin pemantau harus sedang berjalan.
+Mesin pemantau (plugin atau program mandiri) harus sedang berjalan.
 
 ## Autostart
 
-`cpa-quota-manager autostart enable` membuat task **CPA Quota Manager** di Task Scheduler: berjalan saat Anda login, tanpa hak administrator, tanpa batas waktu. Bila kebijakan komputer melarangnya, program memakai kunci registry `Run` milik user. Jendela konsol bisa berkedip sesaat ketika login.
+Hanya untuk program mandiri; plugin menyala bersama CLIProxyAPI. `cpa-quota-manager autostart enable` membuat task **CPA Quota Manager** di Task Scheduler: berjalan saat Anda login, tanpa hak administrator, tanpa batas waktu. Bila kebijakan komputer melarangnya, program memakai kunci registry `Run` milik user. Jendela konsol bisa berkedip sesaat ketika login.
 
 Jalankan dari `.exe` yang sudah terpasang, sebab task menyimpan lokasi file tersebut.
 
@@ -191,6 +240,7 @@ Alamat email akun ikut tersimpan di database agar daftar akun mudah dibaca. Prog
 
 ## Batasan
 
+- Bila semua akun melewati batas, CLIProxyAPI menjawab dengan galat *no auth available* sampai salah satunya reset.
 - Permintaan yang sedang berjalan pada akun yang baru dinonaktifkan tetap selesai di akun itu. Sesi **tidak** dipindahkan.
 - Bila *session affinity* CLIProxyAPI diatur agar jarang berpindah, sesi yang terikat ke akun nonaktif dapat menerima galat sampai ikatannya dilepas.
 - Endpoint pemakaian Claude tidak didokumentasikan secara publik dan dapat berubah. Bila formatnya berubah, status menjadi *Unknown* atau *Error* dan akun tidak diubah.
@@ -198,7 +248,10 @@ Alamat email akun ikut tersimpan di database agar daftar akun mudah dibaca. Prog
 
 ## Pengembangan
 
+Butuh Go 1.27 atau lebih baru. Plugin berupa DLL, jadi juga butuh compiler C: gcc atau clang di `PATH`, atau [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases) di `%LOCALAPPDATA%\Programs\llvm-mingw`.
+
 ```powershell
+.\scripts\build-windows.ps1  # gofmt, vet, tes, lalu build ke dist\
 go test ./...
 go run ./tests/mockcpa      # CLIProxyAPI tiruan di 127.0.0.1:18317, key: mock-management
 ```
@@ -208,6 +261,8 @@ Tes hanya memakai akun dan respons tiruan.
 | Folder | Isi |
 |---|---|
 | `internal/rotation` | State machine akun |
+| `internal/plugin`, `cmd/cpa-quota-manager-plugin` | Plugin CLIProxyAPI |
+| `internal/backend` | Melewati akun (plugin) atau menonaktifkannya (mandiri) |
 | `internal/quota` | Pembacaan dan evaluasi kuota |
 | `internal/cliproxy` | Satu-satunya tempat yang mengenal Management API |
 | `internal/process` | Mode `managed` |
@@ -215,3 +270,7 @@ Tes hanya memakai akun dan respons tiruan.
 | `internal/cli`, `internal/web`, `web` | CLI dan dashboard |
 
 Dokumen lain: [pemecahan masalah](docs/TROUBLESHOOTING.md) dan [integrasi dengan CLIProxyAPI](docs/INTEGRATION.md).
+
+## Lisensi
+
+[MIT](LICENSE). Komponen pihak ketiga: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

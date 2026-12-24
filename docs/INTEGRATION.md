@@ -38,6 +38,17 @@ CLIProxyAPI tidak mencatat pelakunya. Urutan yang dipakai:
 
 Yang tidak dapat dideteksi: pihak lain "menonaktifkan" akun yang sudah nonaktif karena cooldown. Tidak ada yang berubah di CLIProxyAPI, jadi akun itu tetap akan diaktifkan setelah reset. Gunakan `accounts disable` agar tetap nonaktif.
 
+## Plugin
+
+Plugin memakai ABI 1 CLIProxyAPI (DLL native, pesan JSON) dan hanya satu kemampuan: `scheduler`.
+
+- Untuk setiap permintaan CLIProxyAPI memanggil `scheduler.pick`. Plugin menjawab `handled: false` dan `exclude_candidates` berisi akun yang harus dilewati. CLIProxyAPI tetap memilih sendiri di antara akun yang tersisa, dengan strategi yang Anda atur.
+- Jawaban itu sudah disiapkan di memori, jadi permintaan tidak pernah menunggu pembacaan kuota atau database.
+- Daftar akun yang dilewati disimpan di `quota.db` sebelum berlaku, dan dimuat lagi sebelum CLIProxyAPI melayani permintaan pertama.
+- Kuota tetap dibaca lewat Management API di atas. Plugin sengaja tidak memakai `host.auth.get`, karena fungsi itu menyerahkan token OAuth.
+- Akun yang terlanjur dinonaktifkan program mandiri diaktifkan lewat Management API setelah kuotanya terbukti reset.
+- Dibutuhkan *plugin schema* 10 atau lebih baru; CLIProxyAPI yang lebih lama ditolak dengan pesan yang jelas.
+
 ## Pengaruh pada rotasi
 
 - Akun nonaktif tidak dipilih untuk permintaan baru.
@@ -50,6 +61,7 @@ Yang tidak dapat dideteksi: pihak lain "menonaktifkan" akun yang sudah nonaktif 
 |---|---|
 | Bentuk permintaan dan respons Management API | Kode sumber v8.1.36, server tiruan |
 | Siklus cooldown, pemulihan crash, koneksi putus | Tes otomatis dengan server tiruan |
+| Plugin: dimuat dan dimatikan saat CPA berjalan, akun dilewati, bertahan setelah CPA dimatikan paksa | CLIProxyAPI v8.1.36 asli yang terpisah, akun palsu, akses internet diblokir |
 | Mode `managed`, autostart, dashboard | Dijalankan di Windows 11 dengan server tiruan |
 
 Tes tidak pernah menonaktifkan akun Claude sungguhan. Pemeriksaan pertama pada instalasi nyata sebaiknya memakai `quota --refresh` dan `start --monitor-only`.

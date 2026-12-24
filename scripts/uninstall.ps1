@@ -14,6 +14,9 @@ $exe = Join-Path $InstallDir 'cpa-quota-manager.exe'
 if (Test-Path $exe) {
     # Accounts in cooldown stay disabled in CLIProxyAPI once nobody reactivates them.
     $state = & $exe status --json | ConvertFrom-Json
+    if ($state.running -and $state.plugin) {
+        throw "The plugin is active inside CLIProxyAPI. Remove cpa-quota-manager from the plugins section of its config.yaml first, then delete plugins\cpa-quota-manager.dll."
+    }
     if ($state.accounts.cooldown -gt 0 -and -not $Force) {
         throw "$($state.accounts.cooldown) account(s) are in cooldown and would stay disabled in CLIProxyAPI. Enable them first (cpa-quota-manager accounts), or repeat with -Force."
     }

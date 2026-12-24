@@ -3,3 +3,5 @@ data/
 *.exe
 *.log
 config.json
+*.dll
+*.bak

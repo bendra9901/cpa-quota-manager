@@ -559,9 +559,10 @@ func (s *server) postSystem(w http.ResponseWriter, r *http.Request) {
 		}
 		c.CLIProxy.BaseURL, c.CLIProxy.RequestTimeoutSeconds = f.str("base_url"), f.int("request_timeout")
 		// What gets executed is deliberately not editable from a browser.
-		p := &c.Process
-		p.AutoStart, p.AutoRestart, p.StopManagedProcessOnExit = f.on("auto_start"), f.on("auto_restart"), f.on("stop_on_exit")
-		p.StartupTimeoutSeconds, p.MaxRestartAttempts = f.int("startup_timeout"), f.int("max_restarts")
+		if p := &c.Process; !s.app.Embedded() {
+			p.AutoStart, p.AutoRestart, p.StopManagedProcessOnExit = f.on("auto_start"), f.on("auto_restart"), f.on("stop_on_exit")
+			p.StartupTimeoutSeconds, p.MaxRestartAttempts = f.int("startup_timeout"), f.int("max_restarts")
+		}
 		c.Dashboard.Enabled, c.Dashboard.Port = f.on("dashboard_enabled"), f.int("dashboard_port")
 		c.Logging.Level, c.Storage.RetentionDays = f.str("log_level"), f.int("retention_days")
 		return errors.Join(f.errs...)
@@ -569,7 +570,11 @@ func (s *server) postSystem(w http.ResponseWriter, r *http.Request) {
 	if err == nil && key != "" {
 		err = s.app.Cfg.SetManagementKey(key)
 	}
-	s.flash(w, err, "System settings saved. Process settings apply to the next start of CLIProxyAPI.")
+	msg := "System settings saved. Process settings apply to the next start of CLIProxyAPI."
+	if s.app.Embedded() {
+		msg = "System settings saved."
+	}
+	s.flash(w, err, msg)
 }
 
 func origin(raw string) string {
@@ -581,6 +586,10 @@ func origin(raw string) string {
 }
 
 func (s *server) postAutostart(w http.ResponseWriter, r *http.Request) {
+	if s.app.Embedded() {
+		s.flash(w, errors.New("the plugin starts together with CLIProxyAPI"), "")
+		return
+	}
 	if r.PostFormValue("enable") == "true" {
 		how, err := app.DefaultAutostart.Enable(s.app.Cfg.Path())
 		s.flash(w, err, "Autostart enabled through "+how+".")
