@@ -52,6 +52,15 @@ func TestBothApiGenerations(t *testing.T) {
 			if creds, _ = c.Credentials(t.Context()); !creds[0].Disabled {
 				t.Fatal("status change had no effect")
 			}
+			if creds[0].Priority != 0 {
+				t.Fatal("no priority must read as 0")
+			}
+			if err := c.SetPriority(t.Context(), creds[0], 7); err != nil {
+				t.Fatal(err)
+			}
+			if creds, _ = c.Credentials(t.Context()); creds[0].Priority != 7 || !creds[0].Disabled {
+				t.Fatalf("priority change: %+v", creds[0])
+			}
 		})
 	}
 }

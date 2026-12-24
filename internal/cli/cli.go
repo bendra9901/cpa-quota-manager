@@ -383,6 +383,16 @@ func (c *cmd) status(args []string) error {
 		} else {
 			row("Enforcement", "on")
 		}
+		switch b := s.Balance; {
+		case !b.Enabled && b.Applied:
+			row("Balancing", "off - the original priorities are not restored yet")
+		case !b.Enabled:
+			row("Balancing", "off")
+		case b.Main == "":
+			row("Balancing", "on - waiting for the first check")
+		default:
+			row("Balancing", fmt.Sprintf("on - %s is used first; switches at a gap of %d points", b.Main, b.MinGap))
+		}
 		conn := "unknown (engine not running)"
 		if s.Running {
 			conn = "disconnected"

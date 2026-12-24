@@ -126,6 +126,7 @@ func Open(cfg *config.Manager, console io.Writer) (*App, error) {
 		return nil, err
 	}
 	a.Engine = rotation.New(func() config.Quota { return cfg.Get().Quota }, a.backend, a.DB, a.Log)
+	a.Engine.Balance = func() config.Balance { return cfg.Get().Balance }
 	a.Sched = scheduler.New(a.Engine.Cycle, func() time.Duration {
 		return time.Duration(cfg.Get().Quota.PollIntervalMinutes) * time.Minute
 	}, a.Log)
@@ -465,6 +466,16 @@ type Counts struct {
 	Approaching int `json:"approaching"`
 }
 
+// BalanceStatus tells which account is used first while balancing is on.
+type BalanceStatus struct {
+	Enabled bool   `json:"enabled"`
+	MinGap  int    `json:"min_gap"`
+	MainID  string `json:"main_id,omitempty"`
+	Main    string `json:"main,omitempty"` // display name
+	// Applied means that CLIProxyAPI still has priorities set by balancing.
+	Applied bool `json:"applied"`
+}
+
 // Status is the overall application status.
 type Status struct {
 	Running      bool             `json:"running"`
@@ -479,6 +490,7 @@ type Status struct {
 	Sync         scheduler.Status `json:"monitoring"`
 	Process      process.Status   `json:"process"`
 	Accounts     Counts           `json:"accounts"`
+	Balance      BalanceStatus    `json:"balance"`
 	DashboardURL string           `json:"dashboard_url,omitempty"`
 	ConfigPath   string           `json:"config_path"`
 }
@@ -489,7 +501,13 @@ func (a *App) Status(ctx context.Context) (Status, error) {
 	s := Status{
 		Version: Version, ProxyURL: cfg.CLIProxy.BaseURL, ConfigPath: a.Cfg.Path(),
 		MonitorOnly: cfg.Quota.MonitorOnly || a.Engine.Observe, Process: process.Status{Mode: cfg.Process.Mode},
+		Balance: BalanceStatus{Enabled: cfg.Balance.Enabled, MinGap: cfg.Balance.MinGap},
 	}
+	main, applied, err := a.Engine.BalanceState(ctx)
+	if err != nil {
+		return s, err
+	}
+	s.Balance.Applied = applied
 	list, err := a.DB.Accounts(ctx)
 	if err != nil {
 		return s, err
@@ -500,6 +518,9 @@ func (a *App) Status(ctx context.Context) (Status, error) {
 		}
 		if !acc.Present {
 			continue
+		}
+		if acc.ID == main && s.Balance.Enabled {
+			s.Balance.MainID, s.Balance.Main = acc.ID, acc.DisplayName()
 		}
 		s.Accounts.Total++
 		switch {

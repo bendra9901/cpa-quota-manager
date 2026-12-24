@@ -15,6 +15,7 @@ type Account struct {
 	ID, Index, Email, Provider, Type string
 	Disabled, SignIn                 bool
 	UpdatedAt                        time.Time
+	Priority                         int
 
 	// Usage response. Body wins over the numbers when set.
 	Five, Seven           float64
@@ -35,6 +36,7 @@ type Server struct {
 	banned   bool
 
 	Patches    []string // "id=disabled"
+	Priorities []string // "id=priority"
 	UsageCalls int
 	AuthFails  int
 	InFlight   int
@@ -45,6 +47,8 @@ type Server struct {
 	Before    func(*Account)
 	DropPatch bool
 	FailPatch bool
+	// FailPriority answers a priority change with 500 without applying it.
+	FailPriority bool
 }
 
 func New(secret string, accounts ...*Account) *Server {
@@ -59,6 +63,13 @@ func New(secret string, accounts ...*Account) *Server {
 		s.accounts = append(s.accounts, a)
 	}
 	return s
+}
+
+// Add lists more accounts from now on. Their provider and type must be set.
+func (s *Server) Add(accounts ...*Account) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.accounts = append(s.accounts, accounts...)
 }
 
 // Edit runs f with the server locked.
@@ -104,13 +115,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 
 	if s.Dialect == "v0" {
-		path = map[string]string{"/auth-files": "/credentials", "/auth-files/status": "/credentials/status", "/api-call": "/requests/api-call"}[path]
+		path = map[string]string{"/auth-files": "/credentials", "/auth-files/status": "/credentials/status", "/auth-files/fields": "/credentials/fields", "/api-call": "/requests/api-call"}[path]
 	}
 	switch r.Method + " " + path {
 	case "GET /credentials":
 		reply(200, map[string]any{"observed_at": time.Now(), "files": s.list()})
 	case "PATCH /credentials/status":
 		s.patch(r, reply, fail)
+	case "PATCH /credentials/fields":
+		s.fields(r, reply, fail)
 	case "POST /requests/api-call":
 		s.usage(r, reply, fail)
 	default:
@@ -130,6 +143,9 @@ func (s *Server) list() []map[string]any {
 		}
 		if !a.UpdatedAt.IsZero() {
 			f["updated_at"] = a.UpdatedAt
+		}
+		if a.Priority != 0 {
+			f["priority"] = a.Priority
 		}
 		files = append(files, f)
 	}
@@ -166,6 +182,36 @@ func (s *Server) patch(r *http.Request, reply func(int, any), fail func(int, str
 		}
 		reply(200, map[string]any{"status": "ok", "disabled": a.Disabled})
 		return
+	}
+	fail(404, "auth file not found")
+}
+
+// fields stores every key it gets in the credential file, as CLIProxyAPI does,
+// so anything but name and priority is a mistake.
+func (s *Server) fields(r *http.Request, reply func(int, any), fail func(int, string)) {
+	var in struct {
+		Name     string `json:"name"`
+		Priority *int   `json:"priority"`
+	}
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if dec.Decode(&in) != nil || in.Name == "" || in.Priority == nil {
+		fail(400, "invalid request body")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.FailPriority {
+		fail(500, "failed to update auth")
+		return
+	}
+	for _, a := range s.accounts {
+		if a.ID == in.Name {
+			a.Priority, a.UpdatedAt = *in.Priority, time.Now()
+			s.Priorities = append(s.Priorities, fmt.Sprintf("%s=%d", a.ID, a.Priority))
+			reply(200, map[string]any{"status": "ok"})
+			return
+		}
 	}
 	fail(404, "auth file not found")
 }

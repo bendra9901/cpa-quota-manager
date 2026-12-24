@@ -6,6 +6,7 @@ A Claude quota guard for [CLIProxyAPI](https://github.com/router-for-me/CLIProxy
 
 - **CPA plugin** (recommended): runs inside CLIProxyAPI, so there is no second program to keep alive. Accounts are skipped, not disabled.
 - **Standalone program**: one `.exe` next to CLIProxyAPI, for CPA versions without plugin support.
+- Optional [balancing](#balance-usage): the account with the lowest 7-day usage is used first, so that no account sits idle.
 - Local web dashboard and CLI for limits, usage and history.
 - OAuth tokens are never read, copied or logged. The management key is encrypted with DPAPI.
 
@@ -46,7 +47,23 @@ plugins:
 - **Switch off:** set the plugin's `enabled` to `false`. All accounts return to the rotation at once.
 - **Remove:** delete the section and the DLL, then run `scripts\uninstall.ps1`.
 
+> [!IMPORTANT]
+> If [balancing](#balance-usage) is on, switch it off and wait until `status` shows `Balancing  off` before you switch off or remove the plugin. Otherwise CLIProxyAPI keeps using the last order while nothing enforces your limits.
+
 Like every CPA plugin, it runs inside the CLIProxyAPI process. Install it only if you trust the source, or build it yourself.
+
+## Balance usage
+
+CLIProxyAPI spreads the *number of requests* evenly, but the quota usage can still drift apart. With balancing, the account with the lowest 7-day usage is used first:
+
+```powershell
+cpa-quota-manager config set balance.enabled true
+cpa-quota-manager config set balance.min_gap 2   # optional, 1 to 50 points
+```
+
+Another account takes over once the one in use is `min_gap` points or more above the lowest, reaches a limit or cannot be used. This is decided at every usage check.
+
+It works through the `priority` of your Claude accounts in CLIProxyAPI, so priorities you change yourself are overwritten while it is on. Switching it off restores them at the next check; `status` then shows `Balancing  off`. Do that before you switch off or remove Quota Manager, with `monitor_only` off.
 
 ## Common commands
 

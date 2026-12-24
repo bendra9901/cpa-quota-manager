@@ -22,7 +22,7 @@ func TestDefaultsAreValidAndSafe(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if c.Quota.FiveHour != (Window{true, 60}) || c.Quota.SevenDay != (Window{true, 80}) || c.Dashboard.Enabled || c.Quota.PollIntervalMinutes != 3 || c.Quota.ResetBufferMinutes != 2 {
+	if c.Quota.FiveHour != (Window{true, 60}) || c.Quota.SevenDay != (Window{true, 80}) || c.Dashboard.Enabled || c.Quota.PollIntervalMinutes != 3 || c.Quota.ResetBufferMinutes != 2 || c.Balance != (Balance{false, 2}) {
 		t.Fatalf("%+v", c)
 	}
 }
@@ -38,6 +38,8 @@ func TestValidation(t *testing.T) {
 		"clear text remote":  func(c *Config) { c.CLIProxy.BaseURL = "http://example.com:8317" },
 		"url with login":     func(c *Config) { c.CLIProxy.BaseURL = "http://a:b@127.0.0.1" },
 		"managed needs path": func(c *Config) { c.Process.Mode = ProcessManaged },
+		"gap 0":              func(c *Config) { c.Balance.MinGap = 0 },
+		"gap 51":             func(c *Config) { c.Balance.MinGap = 51 },
 		"log level":          func(c *Config) { c.Logging.Level = "loud" },
 	} {
 		c := Default()
@@ -120,5 +122,27 @@ func TestProcessPathsMustBeLocalAndAbsolute(t *testing.T) {
 		if err := c.Validate(); (err == nil) != ok {
 			t.Errorf("%s: %v", path, err)
 		}
+	}
+}
+
+func TestBalanceSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"quota":{"poll_interval_minutes":5}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Get().Balance; got != (Balance{false, 2}) {
+		t.Fatalf("a file from an older version gives %+v", got)
+	}
+	for k, v := range map[string]string{"balance.enabled": "true", "balance.min_gap": "3"} {
+		if err := m.SetPath(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if m, err = Open(path); err != nil || m.Get().Balance != (Balance{true, 3}) {
+		t.Fatal(m.Get().Balance, err)
 	}
 }

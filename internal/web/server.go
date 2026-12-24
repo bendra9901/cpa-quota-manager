@@ -239,6 +239,7 @@ type row struct {
 	storage.Account
 	Eff         quota.Settings
 	Five, Seven gauge
+	First       bool // in use while balancing is on
 }
 
 // gauge is one usage bar with its threshold notch.
@@ -271,9 +272,9 @@ func newGauge(v *float64, reset time.Time, on bool, limit float64) gauge {
 
 func (s *server) row(a storage.Account) row {
 	e := quota.Effective(s.app.Cfg.Get().Quota, a.Overrides)
-	return row{a, e,
-		newGauge(a.FiveUtil, a.FiveReset, e.Monitor && e.Five.Enabled, e.Five.Threshold),
-		newGauge(a.SevenUtil, a.SevenReset, e.Monitor && e.Seven.Enabled, e.Seven.Threshold)}
+	return row{Account: a, Eff: e,
+		Five:  newGauge(a.FiveUtil, a.FiveReset, e.Monitor && e.Five.Enabled, e.Five.Threshold),
+		Seven: newGauge(a.SevenUtil, a.SevenReset, e.Monitor && e.Seven.Enabled, e.Seven.Threshold)}
 }
 
 func (s *server) rows(r *http.Request) ([]row, error) {
@@ -281,9 +282,17 @@ func (s *server) rows(r *http.Request) ([]row, error) {
 	if err != nil {
 		return nil, err
 	}
+	main := ""
+	if s.app.Cfg.Get().Balance.Enabled {
+		if main, _, err = s.app.Engine.BalanceState(r.Context()); err != nil {
+			return nil, err
+		}
+	}
 	out := make([]row, 0, len(list))
 	for _, a := range list {
-		out = append(out, s.row(a))
+		x := s.row(a)
+		x.First = a.Present && a.ID == main
+		out = append(out, x)
 	}
 	return out, nil
 }
@@ -356,7 +365,11 @@ func (s *server) account(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) quota(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, "quota", "Quota settings", s.app.Cfg.Get().Quota)
+	c := s.app.Cfg.Get()
+	s.render(w, r, "quota", "Quota settings", struct {
+		config.Quota
+		Balance config.Balance
+	}{c.Quota, c.Balance})
 }
 
 func (s *server) analytics(w http.ResponseWriter, r *http.Request) {
@@ -538,6 +551,7 @@ func (s *server) postQuota(w http.ResponseWriter, r *http.Request) {
 			PollIntervalMinutes: f.int("poll_interval"), ResetBufferMinutes: f.int("reset_buffer"),
 			RetryCount: f.int("retry_count"), MaxConcurrentRequests: f.int("concurrency"),
 		}
+		c.Balance = config.Balance{Enabled: f.on("balance_enabled"), MinGap: f.int("min_gap")}
 		return errors.Join(f.errs...)
 	})
 	s.flash(w, err, "Quota settings saved and in use.")

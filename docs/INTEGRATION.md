@@ -8,6 +8,7 @@ Fakta di halaman ini berasal dari kode sumber CLIProxyAPI v8.1.36, `docs/managem
 |---|---|---|
 | Daftar akun | `GET /v8/management/credentials` | `GET /v0/management/auth-files` |
 | Aktif / nonaktif | `PATCH /v8/management/credentials/status` | `PATCH /v0/management/auth-files/status` |
+| Urutan pemakaian (`priority`) | `PATCH /v8/management/credentials/fields` | `PATCH /v0/management/auth-files/fields` |
 | Permintaan ke provider | `POST /v8/management/requests/api-call` | `POST /v0/management/api-call` |
 
 - Autentikasi: `Authorization: Bearer <management key>`. Lima kegagalan memblokir alamat selama 30 menit.
@@ -48,6 +49,14 @@ Plugin memakai ABI 1 CLIProxyAPI (DLL native, pesan JSON) dan hanya satu kemampu
 - Kuota tetap dibaca lewat Management API di atas. Plugin sengaja tidak memakai `host.auth.get`, karena fungsi itu menyerahkan token OAuth.
 - Akun yang terlanjur dinonaktifkan program mandiri diaktifkan lewat Management API setelah kuotanya terbukti reset.
 - Dibutuhkan *plugin schema* 10 atau lebih baru; CLIProxyAPI yang lebih lama ditolak dengan pesan yang jelas.
+
+## Ratakan kuota
+
+Dipakai hanya bila `balance.enabled` menyala, dengan cara yang sama untuk plugin dan program mandiri.
+
+- Isi permintaan hanya `name` dan `priority`. CLIProxyAPI menyimpan setiap field lain ke file akun, jadi tidak ada yang ditambahkan.
+- Akun Claude mendapat nilai berurutan tepat di atas priority asli tertinggi di antara mereka, sehingga API key cadangan tidak naik ke depan. CLIProxyAPI memakai angka tertinggi yang tersedia. Hanya nilai yang berubah yang dikirim.
+- Priority asli disimpan di `quota.db` sebelum penulisan pertama dan dikembalikan saat fitur dimatikan. Akun tanpa priority kembali ke `0`, yang bagi CLIProxyAPI sama artinya.
 
 ## Pengaruh pada rotasi
 

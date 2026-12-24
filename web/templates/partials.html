@@ -27,7 +27,7 @@
 <thead><tr><th>Account</th><th>State</th><th>5-hour window</th><th>7-day window</th><th>Last checked</th><th>Actions</th></tr></thead>
 <tbody>{{range .}}<tr{{if not .Present}} class="gone"{{end}}>
 <td><a href="/account?id={{.ID}}"><strong>{{.DisplayName}}</strong></a><small class="id">{{.ID}}</small></td>
-<td>{{template "state" .State}}<small>{{if .Present}}{{.Reason}}{{else}}No longer listed by CLIProxyAPI{{end}}</small></td>
+<td>{{template "state" .State}}{{if .First}} <span class="tag good">★ Used first</span>{{end}}<small>{{if .Present}}{{.Reason}}{{else}}No longer listed by CLIProxyAPI{{end}}</small></td>
 <td data-label="5-hour window">{{template "gauge" .Five}}</td><td data-label="7-day window">{{template "gauge" .Seven}}</td>
 <td data-label="Last checked">{{rel .LastCheckAt}}{{if and .LastError (ne .LastError .Reason)}}<small class="err">{{.LastError}}</small>{{end}}</td>
 <td>{{template "actions" .Account}}</td></tr>{{end}}</tbody></table></div>

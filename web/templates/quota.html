@@ -9,6 +9,10 @@
   <label>Reactivate it when<select name="release"><option value="all_clear" {{if eq .CooldownRelease "all_clear"}}selected{{end}}>Every window is below its limit</option><option value="policy" {{if eq .CooldownRelease "policy"}}selected{{end}}>The rule no longer applies</option></select></label>
   <label class="check wide"><input type="checkbox" name="monitor_only" {{if .MonitorOnly}}checked{{end}}> Monitor only: record usage but never change an account</label>
 </div></section>
+<section><h2>Balance usage</h2><div class="fields">
+  <label class="check wide"><input type="checkbox" name="balance_enabled" {{if .Balance.Enabled}}checked{{end}}> Use the account with the lowest 7-day usage first. This sets the priority of your Claude accounts in CLIProxyAPI; switching it off restores them.</label>
+  <label>Switch when the gap reaches (points)<input name="min_gap" type="number" min="1" max="50" step="1" required value="{{.Balance.MinGap}}"></label>
+</div></section>
 <section><h2>Checking</h2><div class="fields">
   <label>Check every (minutes)<input name="poll_interval" type="number" min="1" max="1440" required value="{{.PollIntervalMinutes}}"></label>
   <label>Wait after a reset (minutes)<input name="reset_buffer" type="number" min="0" max="120" required value="{{.ResetBufferMinutes}}"></label>

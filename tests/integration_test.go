@@ -325,13 +325,55 @@ func TestDashboard(t *testing.T) {
 		t.Error("invalid threshold", code)
 	}
 
-	q := url.Values{"five_enabled": {"on"}, "five": {"72"}, "seven": {"88"}, "mode": {"and"}, "release": {"policy"}, "poll_interval": {"5"}, "reset_buffer": {"1"}, "retry_count": {"1"}, "concurrency": {"3"}}
+	q := url.Values{"five_enabled": {"on"}, "five": {"72"}, "seven": {"88"}, "mode": {"and"}, "release": {"policy"}, "poll_interval": {"5"}, "reset_buffer": {"1"}, "retry_count": {"1"}, "concurrency": {"3"}, "min_gap": {"2"}}
 	if code, b := do(c, "POST", "/quota", q, tok); code != 200 {
 		t.Error(code, b)
 	}
 	if g := e.cfg.Get().Quota; g.FiveHour.Threshold != 72 || g.SevenDay.Enabled || g.EnforcementMode != "and" || g.PollIntervalMinutes != 5 {
 		t.Errorf("%+v", g)
 	}
+
+	// Balancing: account 1 is disabled, 3 cools down, 2 has used least.
+	priorities := func() (out [4]int) {
+		e.srv.Edit(func() {
+			for i, a := range e.accs {
+				out[i] = a.Priority
+			}
+		})
+		return out
+	}
+	if _, b := do(c, "GET", "/", nil, nil); strings.Contains(b, "Used first") || priorities() != [4]int{} {
+		t.Error("balancing must be off until it is switched on")
+	}
+	e.edit(2, func(a *mock.Account) { a.Seven = 5 })
+	q.Set("min_gap", "51")
+	if code, _ := do(c, "POST", "/quota", q, tok); code != 422 {
+		t.Error("invalid gap", code)
+	}
+	q.Set("balance_enabled", "on")
+	q.Set("min_gap", "3")
+	if code, b := do(c, "POST", "/quota", q, tok); code != 200 || e.cfg.Get().Balance != (config.Balance{Enabled: true, MinGap: 3}) {
+		t.Error(code, b, e.cfg.Get().Balance)
+	}
+	e.eventually("ordered by usage", func() bool { return priorities() == [4]int{3, 2, 4, 1} })
+	e.eventually("main account in the status", func() bool {
+		s, err := r.Status()
+		return err == nil && s.Balance == app.BalanceStatus{Enabled: true, MinGap: 3, MainID: e.accs[2].ID, Main: e.accs[2].Email, Applied: true}
+	})
+	if _, b := do(c, "GET", "/accounts", nil, nil); strings.Count(b, "Used first") != 1 {
+		t.Error("the account in use is not marked")
+	}
+	if _, b := do(c, "GET", "/quota", nil, nil); !regexp.MustCompile(`name="balance_enabled" checked`).MatchString(b) || !strings.Contains(b, `value="3"`) {
+		t.Error("the form does not show the saved settings")
+	}
+	q.Del("balance_enabled")
+	if code, b := do(c, "POST", "/quota", q, tok); code != 200 {
+		t.Error(code, b)
+	}
+	e.eventually("original priorities", func() bool {
+		s, err := r.Status()
+		return err == nil && priorities() == [4]int{} && s.Balance == app.BalanceStatus{MinGap: 3}
+	})
 
 	// The stored key must not be sent to a new address without re-entry.
 	cur := e.cfg.Get()

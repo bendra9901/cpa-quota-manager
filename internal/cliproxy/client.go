@@ -31,6 +31,7 @@ type Credential struct {
 	Status         string    `json:"status"`
 	StatusMessage  string    `json:"status_message"`
 	Disabled       bool      `json:"disabled"`
+	Priority       int       `json:"priority"` // higher is used first; 0 when not set
 	RequiresSignIn bool      `json:"requires_sign_in"`
 	UpdatedAt      time.Time `json:"updated_at"`
 	OrgType        string    `json:"organization_type"`
@@ -57,6 +58,7 @@ type UpstreamResponse struct {
 type API interface {
 	Credentials(ctx context.Context) ([]Credential, error)
 	SetDisabled(ctx context.Context, c Credential, disabled bool) error
+	SetPriority(ctx context.Context, c Credential, priority int) error
 	ClaudeUsage(ctx context.Context, authIndex string) (UpstreamResponse, error)
 }
 
@@ -94,14 +96,14 @@ func NotApplied(err error) bool {
 
 // dialect describes one generation of the Management API.
 type dialect struct {
-	name                     string
-	list, status, apiRequest string
+	name                             string
+	list, status, fields, apiRequest string
 }
 
 // Newest first. Both share request and response bodies in the verified source.
 var dialects = []dialect{
-	{"v8", "/v8/management/credentials", "/v8/management/credentials/status", "/v8/management/requests/api-call"},
-	{"v0", "/v0/management/auth-files", "/v0/management/auth-files/status", "/v0/management/api-call"},
+	{"v8", "/v8/management/credentials", "/v8/management/credentials/status", "/v8/management/credentials/fields", "/v8/management/requests/api-call"},
+	{"v0", "/v0/management/auth-files", "/v0/management/auth-files/status", "/v0/management/auth-files/fields", "/v0/management/api-call"},
 }
 
 const (
@@ -348,6 +350,18 @@ func (c *Client) SetDisabled(ctx context.Context, cred Credential, disabled bool
 		return errors.New("set credential status: CLIProxyAPI reported a different state than requested")
 	}
 	return nil
+}
+
+// SetPriority changes only the credential's place in the order of use.
+func (c *Client) SetPriority(ctx context.Context, cred Credential, priority int) error {
+	d, err := c.current(ctx)
+	if err != nil {
+		return err
+	}
+	// CLIProxyAPI stores every key of this request in the credential file, so
+	// it must not contain anything else, not even auth_index.
+	in := map[string]any{"name": cred.Name, "priority": priority}
+	return c.do(ctx, "set credential priority", http.MethodPatch, d.fields, in, nil)
 }
 
 // ClaudeUsage asks CLIProxyAPI to call Anthropic's usage endpoint as the given

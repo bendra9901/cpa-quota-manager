@@ -38,6 +38,7 @@ type Config struct {
 	CLIProxy  CLIProxy  `json:"cliproxy"`
 	Process   Process   `json:"process"`
 	Quota     Quota     `json:"quota"`
+	Balance   Balance   `json:"balance"`
 	Dashboard Dashboard `json:"dashboard"`
 	Storage   Storage   `json:"storage"`
 	Logging   Logging   `json:"logging"`
@@ -80,6 +81,14 @@ type Quota struct {
 	MaxConcurrentRequests int    `json:"max_concurrent_requests"`
 }
 
+// Balance evens out the 7-day usage: the account that used least comes first.
+type Balance struct {
+	Enabled bool `json:"enabled"`
+	// MinGap is how many points above the lowest account the account in use
+	// must be before another one takes its place.
+	MinGap int `json:"min_gap"`
+}
+
 type Dashboard struct {
 	Enabled bool   `json:"enabled"`
 	Host    string `json:"host"`
@@ -109,6 +118,7 @@ func Default() Config {
 			EnforcementMode: ModeOR, CooldownRelease: ReleaseAllClear,
 			PollIntervalMinutes: 3, ResetBufferMinutes: 2, RetryCount: 2, MaxConcurrentRequests: 2,
 		},
+		Balance:   Balance{MinGap: 2},
 		Dashboard: Dashboard{Host: "127.0.0.1", Port: 8318},
 		Storage:   Storage{Database: "./data/quota.db", RetentionDays: 90},
 		Logging:   Logging{Level: "info"},
@@ -183,6 +193,8 @@ func (c Config) Validate() error {
 	rangeInt("quota.reset_buffer_minutes", c.Quota.ResetBufferMinutes, 0, 120)
 	rangeInt("quota.retry_count", c.Quota.RetryCount, 0, 10)
 	rangeInt("quota.max_concurrent_requests", c.Quota.MaxConcurrentRequests, 1, 16)
+
+	rangeInt("balance.min_gap", c.Balance.MinGap, 1, 50)
 
 	switch c.Dashboard.Host {
 	case "127.0.0.1", "::1", "localhost":

@@ -44,6 +44,8 @@ type Engine struct {
 	DB     *storage.DB
 	Log    *slog.Logger
 	Now    func() time.Time
+	// Balance is read in every cycle. New switches it off.
+	Balance func() config.Balance
 	// Observe forbids every automatic remote change, whatever the configuration.
 	Observe bool
 	// RetryBackoff is the first delay between transient retries.
@@ -60,6 +62,7 @@ type Engine struct {
 func New(cfg func() config.Quota, api cliproxy.API, db *storage.DB, log *slog.Logger) *Engine {
 	return &Engine{
 		Config: cfg, API: api, DB: db, Log: log, Now: time.Now, RetryBackoff: time.Second,
+		Balance:  func() config.Balance { return config.Balance{} },
 		pausedTo: map[string]time.Time{}, lastSnap: map[string]storage.Snapshot{},
 	}
 }
@@ -154,6 +157,9 @@ func (e *Engine) Cycle(ctx context.Context) (Result, error) {
 	}
 	if err := e.DB.AddSnapshots(ctx, snaps); err != nil {
 		errs = append(errs, err)
+	}
+	if err := e.balance(ctx, creds); err != nil {
+		errs = append(errs, fmt.Errorf("balance usage: %w", err))
 	}
 	e.finish(ctx, &res)
 	return res, errors.Join(errs...)

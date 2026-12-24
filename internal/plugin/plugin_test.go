@@ -267,3 +267,19 @@ func TestRejectsBadMessages(t *testing.T) {
 		t.Error("the engine was started by a rejected message")
 	}
 }
+
+func TestBalanceInPlugin(t *testing.T) {
+	r := newRig(t)
+	if err := r.cfg.SetPath("balance.enabled", "true"); err != nil {
+		t.Fatal(err)
+	}
+	p := r.load()
+	r.eventually("ordered", func() bool {
+		var got []string
+		r.srv.Edit(func() { got = slices.Clone(r.srv.Priorities) })
+		return slices.Equal(got, []string{under + "=2", over + "=1"})
+	})
+	if r.skipped(p) != over || len(r.patches()) != 0 {
+		t.Fatalf("skipped %q, patches %v", r.skipped(p), r.patches())
+	}
+}

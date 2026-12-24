@@ -32,6 +32,10 @@
     "retry_count": 2,
     "max_concurrent_requests": 2
   },
+  "balance": {
+    "enabled": false,
+    "min_gap": 2
+  },
   "dashboard": {
     "enabled": false,
     "host": "127.0.0.1",

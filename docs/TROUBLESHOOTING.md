@@ -62,6 +62,14 @@ Program terhenti tepat ketika menonaktifkan akun dan tidak dapat memastikan siap
 **Akun aktif padahal di atas batas**
 Akun itu diaktifkan manual, di sini atau di panel CLIProxyAPI. Penegakan berlanjut setelah window reset. Untuk mengeluarkannya sekarang: `accounts disable <akun>`.
 
+**Ratakan kuota menyala, tetapi akun tidak berganti**
+Lihat akun yang sedang dipakai dengan `cpa-quota-manager status`, lalu bandingkan kolom 7 hari di `cpa-quota-manager quota`.
+
+- Selisihnya belum mencapai `balance.min_gap`: ini normal, pergantian terjadi begitu selisihnya cukup.
+- `monitor_only` aktif: priority tidak pernah diubah, juga tidak dikembalikan.
+- `session-affinity` CLIProxyAPI menyala: sesi lama tetap di akunnya, hanya sesi baru yang pindah.
+- `set credential priority: HTTP …` pada baris *Last problem*: CLIProxyAPI menolak perubahan. Quota Manager mencoba lagi pada pemeriksaan berikutnya.
+
 **Akun tidak muncul**
 Hanya akun Claude OAuth yang dipantau. API key dan provider lain dilewati.
 

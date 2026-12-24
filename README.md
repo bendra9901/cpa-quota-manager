@@ -6,6 +6,7 @@ Penjaga kuota Claude untuk [CLIProxyAPI](https://github.com/router-for-me/CLIPro
 
 - **Plugin CPA** (disarankan): berjalan di dalam CLIProxyAPI, jadi tidak ada program kedua yang harus dinyalakan. Akun hanya dilewati, tidak dinonaktifkan.
 - **Program mandiri**: satu `.exe` di samping CLIProxyAPI, untuk versi CPA yang belum mendukung plugin.
+- [Ratakan kuota](#ratakan-kuota) (opsional): akun dengan pemakaian 7 hari terendah dipakai lebih dulu, supaya tidak ada akun yang menganggur.
 - Dashboard web lokal dan CLI untuk mengatur batas, melihat pemakaian, dan riwayat.
 - Token OAuth tidak pernah dibaca, disalin, atau dicatat. Management key disimpan terenkripsi dengan DPAPI.
 
@@ -55,6 +56,9 @@ plugins:
 </details>
 
 **Memperbarui:** jalankan `Install.cmd` versi baru, lalu restart CLIProxyAPI. **Mematikan:** ubah `enabled` milik `cpa-quota-manager` menjadi `false`; semua akun langsung kembali ke rotasi. **Mencopot:** hapus bagian itu dari `config.yaml`, hapus DLL-nya, lalu jalankan `scripts\uninstall.ps1`.
+
+> [!IMPORTANT]
+> Bila [ratakan kuota](#ratakan-kuota) menyala, matikan dulu fitur itu dan tunggu sampai `status` menampilkan `Balancing  off`, baru matikan atau copot plugin. Tanpa itu, CLIProxyAPI terus memakai urutan terakhir tanpa ada batas yang ditegakkan.
 
 ## Plugin atau program mandiri?
 
@@ -162,6 +166,25 @@ Aturan yang selalu berlaku:
 - **Mengaktifkan akun saat cooldown dihormati.** Penegakan untuk akun itu berhenti sementara sampai window yang terlampaui reset.
 - **Setiap perubahan dicatat sebelum dikirim, lalu diperiksa sesudahnya,** sehingga crash di tengah jalan bisa dipulihkan.
 
+## Ratakan kuota
+
+CLIProxyAPI membagi *jumlah request* dengan rata, tetapi pemakaian kuotanya bisa tetap timpang. Nyalakan fitur ini agar akun yang kuota 7 harinya paling sedikit terpakai selalu dipakai lebih dulu:
+
+```powershell
+cpa-quota-manager config set balance.enabled true
+cpa-quota-manager config set balance.min_gap 2   # opsional
+```
+
+Pengaturan yang sama ada di dashboard, halaman **Quota settings**.
+
+- **Kapan akun berganti?** Saat akun yang dipakai sudah `balance.min_gap` poin atau lebih di atas akun terendah, atau saat ia mencapai batas atau tidak bisa dipakai. Ini dinilai pada setiap pemeriksaan kuota. Contoh dengan nilai 2: 13 % lawan 12 % tetap, 14 % lawan 12 % pindah.
+- **Caranya:** Quota Manager mengatur `priority` akun Claude di CLIProxyAPI. Bila akun pertama gagal, CLIProxyAPI memakai akun berikutnya. Priority yang Anda ubah sendiri akan ditimpa selama fitur ini menyala.
+- **Melihatnya:** `cpa-quota-manager status` dan tanda *Used first* di dashboard. Setiap pergantian tercatat di `logs --events`.
+- **Mematikan:** `config set balance.enabled false` mengembalikan priority semula pada pemeriksaan berikutnya. `status` menampilkan `Balancing  off` setelah semuanya kembali. Lakukan ini **sebelum** mematikan atau mencopot Quota Manager, dan pastikan `monitor_only` mati.
+- **Kuota tidak terbaca:** angka terakhir tetap dipakai. Setelah sekitar 15 menit tanpa pembacaan, akun itu ditempatkan di belakang akun yang angkanya masih baru.
+
+Hasilnya bertahap, karena jadwal reset tiap akun berbeda. Hampir semua request masuk ke satu akun pada satu waktu, jadi kuota 5 jam akun itu naik lebih cepat; batas 5 jam tetap menjaganya. Bila `session-affinity` CLIProxyAPI menyala, sesi yang sudah terikat tetap di akun lamanya.
+
 ## Konfigurasi
 
 Lokasi file, sesuai urutan pencarian:
@@ -187,6 +210,8 @@ File dibuat otomatis dengan nilai bawaan. Contohnya ada di [`configs/config.exam
 | `quota.reset_buffer_minutes` | `2` | Jeda setelah reset |
 | `quota.retry_count` | `2` | Percobaan ulang per pembacaan |
 | `quota.max_concurrent_requests` | `2` | Akun yang diperiksa bersamaan |
+| `balance.enabled` | `false` | [Ratakan kuota](#ratakan-kuota): akun dengan pemakaian 7 hari terendah dipakai dulu |
+| `balance.min_gap` | `2` | Selisih pemakaian 7 hari (poin, 1–50) sebelum pindah akun |
 | `process.mode` | `standalone` | `managed`: jalankan CLIProxyAPI bila belum berjalan |
 | `process.executable_path` | kosong | Wajib untuk mode `managed`. Path lengkap di drive lokal |
 | `process.stop_managed_process_on_exit` | `false` | Hentikan CLIProxyAPI yang dijalankan program ini saat berhenti |

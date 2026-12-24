@@ -20,6 +20,10 @@ if (Test-Path $exe) {
     if ($state.accounts.cooldown -gt 0 -and -not $Force) {
         throw "$($state.accounts.cooldown) account(s) are in cooldown and would stay disabled in CLIProxyAPI. Enable them first (cpa-quota-manager accounts), or repeat with -Force."
     }
+    # The original priorities are only known to Quota Manager.
+    if ($state.balance.applied -and -not $Force) {
+        throw 'Balancing changed the account priorities in CLIProxyAPI. Run "cpa-quota-manager config set balance.enabled false" (monitor_only must be off), keep Quota Manager running until "cpa-quota-manager status" shows "Balancing  off", then remove it. Or repeat with -Force.'
+    }
     Invoke-QuotaManager $exe 'autostart', 'disable'
     Invoke-QuotaManager $exe 'stop'
     # Only files the installer created are removed.
