@@ -6,10 +6,10 @@
   llvm-mingw in %LOCALAPPDATA%\Programs\llvm-mingw. Without one only the
   program is built. -Package also makes the release archive.
 .EXAMPLE
-  .\scripts\build-windows.ps1 -Version 1.1.0 -Package
+  .\scripts\build-windows.ps1 -Version 1.2.0 -Package
 #>
 param(
-    [ValidatePattern('^[0-9A-Za-z.\-]+$')][string]$Version = '1.1.0',
+    [ValidatePattern('^[0-9A-Za-z.\-]+$')][string]$Version = '1.2.0',
     [switch]$Arm64,
     [switch]$Package,
     [switch]$SkipTests
@@ -72,6 +72,7 @@ try {
         New-Item -ItemType Directory "$stage\dist" | Out-Null
         Copy-Item Install.cmd, README.md, README.en.md, LICENSE, THIRD_PARTY_NOTICES.md, docs, scripts $stage -Recurse
         Remove-Item "$stage\scripts\build-windows.ps1"
+        Remove-Item "$stage\docs\superpowers" -Recurse # design notes, not user documentation
         foreach ($f in 'cpa-quota-manager.exe', 'cpa-quota-manager.dll', 'config.example.json') { Copy-Item (Join-Path $dist $f) "$stage\dist" }
         Compress-Archive $stage "$dist\$name.zip" -Force
         Remove-Item $stage -Recurse -Force

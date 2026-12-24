@@ -136,7 +136,11 @@ func TestFullLifecycle(t *testing.T) {
 	e.srv.Delay = 40 * time.Millisecond
 	e.edit(1, func(a *mock.Account) { a.Seven = 91 })
 	r := e.start(app.Options{})
-	e.eventually("first cycle", func() bool { return e.state(0) == storage.Active && e.state(1) == storage.Cooldown7Day })
+	e.eventually("first cycle", func() bool {
+		// The accounts are stored shortly before the cycle ends.
+		s, err := r.Status()
+		return err == nil && s.Sync.Connected && e.state(0) == storage.Active && e.state(1) == storage.Cooldown7Day
+	})
 	e.srv.Edit(func() {
 		if e.srv.MaxFlight > 2 {
 			t.Errorf("%d simultaneous quota requests, limit is 2", e.srv.MaxFlight)

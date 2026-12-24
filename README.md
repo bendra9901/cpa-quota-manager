@@ -99,7 +99,7 @@ Management key adalah nilai asli yang Anda pakai untuk masuk ke panel CLIProxyAP
 | Keperluan | Perintah |
 |---|---|
 | Pasang plugin | `.\scripts\install-plugin.ps1 [-CLIProxyExe …] [-CLIProxyConfig …] [-Yes]` |
-| Build | `.\scripts\build-windows.ps1 [-Version 1.1.0] [-Arm64] [-Package] [-SkipTests]` |
+| Build | `.\scripts\build-windows.ps1 [-Version 1.2.0] [-Arm64] [-Package] [-SkipTests]` |
 | Pasang / perbarui | `.\scripts\install.ps1 [-AddToPath] [-Autostart]` |
 | Copot | `.\scripts\uninstall.ps1 [-RemoveData] [-Force]` |
 | Mulai | `.\scripts\start.ps1 [-MonitorOnly] [-Dashboard]` atau `cpa-quota-manager start --background` |
