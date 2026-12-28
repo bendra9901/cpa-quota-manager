@@ -14,6 +14,7 @@ import (
 	"cpa-quota-manager/internal/app"
 	"cpa-quota-manager/internal/config"
 	"cpa-quota-manager/internal/storage"
+	"cpa-quota-manager/internal/usage"
 	"cpa-quota-manager/tests/mock"
 )
 
@@ -244,6 +245,74 @@ func TestSwitchingBetweenPluginAndStandalone(t *testing.T) {
 		}
 		return slices.Equal(r.patches(), []string{over + "=true", over + "=false"})
 	})
+}
+
+func TestCountsTokens(t *testing.T) {
+	r := newRig(t)
+	p := New(func(string, string) {})
+	t.Cleanup(p.Stop)
+	send := func(provider string) {
+		t.Helper()
+		if a := call(t, p, "usage.handle", map[string]any{
+			"Provider": provider, "Model": "claude-opus-5-6", "AuthID": under, "RequestedAt": time.Now(),
+			"Detail": map[string]int{"InputTokens": 1_000_000, "OutputTokens": 100_000},
+		}); !a.OK {
+			t.Fatal(a.Error)
+		}
+	}
+	total := func() usage.Total {
+		remote, err := app.Connect(r.cfg)
+		if err != nil {
+			return usage.Total{}
+		}
+		s, err := remote.Status()
+		if err != nil {
+			return usage.Total{}
+		}
+		return s.Usage
+	}
+
+	send("claude") // CLIProxyAPI is already serving while the engine starts
+	r.register(p, schema)
+	send("claude")
+	send("codex")
+	r.eventually("both Claude requests are stored", func() bool { return total().Requests == 2 })
+	if got := total(); got.Tokens != 2_200_000 || got.Cost != 12 {
+		t.Fatalf("%+v", got)
+	}
+
+	p.Stop()
+	send("claude") // the last request ends after the engine
+	r.register(p, schema)
+	r.eventually("the late request is stored too", func() bool { return total().Requests == 3 })
+
+	if a := call(t, p, "usage.handle", "nonsense"); a.OK {
+		t.Error("a broken record was accepted")
+	}
+	raw, _ := json.Marshal(registration())
+	if !strings.Contains(string(raw), `"usage_plugin":true`) {
+		t.Errorf("CLIProxyAPI is not asked for usage records: %s", raw)
+	}
+}
+
+// The last records arrive right before CLIProxyAPI ends the plugin.
+func TestStoresTokensOnShutdown(t *testing.T) {
+	r := newRig(t)
+	p := r.load()
+	r.eventually("running", func() bool { _, err := app.Connect(r.cfg); return err == nil })
+	for range 50 {
+		call(t, p, "usage.handle", map[string]any{"Provider": "claude", "Model": "claude-opus-5-6", "AuthID": under, "Detail": map[string]int{"InputTokens": 1}})
+	}
+	p.Stop()
+	db, err := storage.Open(r.cfg.DatabasePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.Usage(t.Context(), storage.Filter{})
+	if got := usage.Sum(rows); err != nil || got.Requests != 50 {
+		t.Fatalf("%d of 50 requests stored, %v", got.Requests, err)
+	}
 }
 
 func TestRejectsBadMessages(t *testing.T) {

@@ -46,6 +46,10 @@
 <line class="cross" y1="10" y2="{{.Bottom}}" visibility="hidden"/></svg><div class="tip" hidden></div></div>{{end}}
 </figure>{{end}}
 
+{{define "usage"}}<div class="scroll"><table class="nums"><thead><tr><th>{{.Label}}</th><th>Cost</th><th>Total tokens</th><th>Requests</th><th>Input</th><th>Cache write</th><th>Cache read</th><th>Output</th></tr></thead>
+<tbody>{{range .Rows}}<tr><td>{{.Name}}</td>{{template "counts" .Total}}</tr>{{end}}</tbody>{{with .Sum}}<tfoot><tr><td>Total</td>{{template "counts" .}}</tr></tfoot>{{end}}</table></div>{{end}}
+{{define "counts"}}<td>{{if eq .Tokens .Unpriced}}not known{{else}}{{usd .Cost}}{{end}}</td><td>{{exact .Tokens}}</td><td>{{exact .Requests}}</td><td>{{exact .Input}}</td><td>{{exact .CacheWrite}}</td><td>{{exact .CacheRead}}</td><td>{{exact .Output}}</td>{{end}}
+
 {{define "transitions"}}{{if .}}<div class="scroll"><table><thead><tr><th>Time</th><th>Account</th><th>From</th><th>To</th><th>Reason</th><th>By</th></tr></thead><tbody>
 {{range .}}<tr><td class="nowrap">{{when .At}}</td><td class="id">{{.AccountID}}</td><td>{{template "state" .From}}</td><td>{{template "state" .To}}</td><td>{{.Reason}}</td><td>{{.Actor}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="muted">No state changes in this period.</p>{{end}}{{end}}
 

@@ -3,6 +3,7 @@ package storage
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -84,5 +85,44 @@ func TestSnapshotPeaksCountAndPrune(t *testing.T) {
 	}
 	if n, _ := d.CountSnapshots(t.Context(), Filter{}); n != 300 {
 		t.Errorf("%d readings left after pruning, want 300", n)
+	}
+}
+
+func TestUsageAddsUpAndIsNeverPruned(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "q.db")
+	d := open(t, path)
+	hour := time.Date(2026, 12, 28, 3, 0, 0, 0, time.UTC)
+	row := Usage{Hour: hour, AccountID: "a", Model: "m", Requests: 1, Input: 1, CacheWrite5m: 2, CacheWrite1h: 3, CacheRead: 4, Output: 5}
+	later, fast, other := row, row, row
+	later.Hour, fast.Tier, other.AccountID = hour.Add(time.Hour), "fast", "b"
+	for _, batch := range [][]Usage{{row, later}, {row, fast, other}, nil} {
+		if err := d.AddUsage(t.Context(), batch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := d.Prune(t.Context(), hour.AddDate(1, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	d = open(t, path)
+
+	got, err := d.Usage(t.Context(), Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	three := Usage{Hour: hour, AccountID: "a", Model: "m", Requests: 3, Input: 3, CacheWrite5m: 6, CacheWrite1h: 9, CacheRead: 12, Output: 15}
+	if want := []Usage{three, fast, other}; !slices.Equal(got, want) {
+		t.Errorf("all time:\n got %+v\nwant %+v", got, want)
+	}
+	// The hour in which the period starts counts in full.
+	got, err = d.Usage(t.Context(), Filter{AccountID: "a", From: hour.Add(90 * time.Minute)})
+	if err != nil || !slices.Equal(got, []Usage{later}) {
+		t.Errorf("period: %+v %v", got, err)
+	}
+	if got, err = d.Usage(t.Context(), Filter{To: hour}); err != nil || len(got) != 0 {
+		t.Errorf("before the first record: %+v %v", got, err)
+	}
+	if n := three.Tokens(); n != 45 {
+		t.Errorf("%d tokens, want 45", n)
 	}
 }

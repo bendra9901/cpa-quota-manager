@@ -3,6 +3,7 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/subtle"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"cpa-quota-manager/internal/quota"
 	"cpa-quota-manager/internal/security"
 	"cpa-quota-manager/internal/storage"
+	"cpa-quota-manager/internal/usage"
 	webui "cpa-quota-manager/web"
 )
 
@@ -297,6 +299,31 @@ func (s *server) rows(r *http.Request) ([]row, error) {
 	return out, nil
 }
 
+type spent struct {
+	Period string
+	usage.Total
+}
+
+// spent sums the tokens of the latest periods. The status has the all-time total.
+func (s *server) spent(r *http.Request) ([]spent, error) {
+	now := time.Now()
+	out := []spent{}
+	for _, p := range []struct {
+		name string
+		from time.Time
+	}{
+		{"Today", time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)},
+		{"Last 7 days", now.AddDate(0, 0, -7)}, {"Last 30 days", now.AddDate(0, 0, -30)},
+	} {
+		rows, err := s.app.DB.Usage(r.Context(), storage.Filter{From: p.from})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, spent{p.name, usage.Sum(rows)})
+	}
+	return out, nil
+}
+
 func (s *server) overview(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.rows(r)
 	if err != nil {
@@ -314,7 +341,12 @@ func (s *server) overview(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, r, "overview", "Overview", map[string]any{"Rows": rows, "Near": near, "Events": events})
+	spent, err := s.spent(r)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, r, "overview", "Overview", map[string]any{"Rows": rows, "Near": near, "Events": events, "Spent": spent})
 }
 
 func (s *server) accounts(w http.ResponseWriter, r *http.Request) {
@@ -372,6 +404,13 @@ func (s *server) quota(w http.ResponseWriter, r *http.Request) {
 	}{c.Quota, c.Balance})
 }
 
+// usageTable lists tokens and costs per model or account.
+type usageTable struct {
+	Label string
+	Rows  []usage.Group
+	Sum   *usage.Total // nil without a last line for the total
+}
+
 func (s *server) analytics(w http.ResponseWriter, r *http.Request) {
 	ctx, q := r.Context(), r.URL.Query()
 	accounts, err := s.app.DB.Accounts(ctx)
@@ -426,7 +465,8 @@ func (s *server) analytics(w http.ResponseWriter, r *http.Request) {
 	total, err4 := s.app.DB.CountSnapshots(ctx, f)
 	cool, err1 := s.app.DB.Cooldowns(ctx, f)
 	trans, err2 := s.app.DB.Transitions(ctx, f)
-	if err := errors.Join(err1, err2, err3, err4); err != nil {
+	tokens, err5 := s.app.DB.Usage(ctx, f)
+	if err := errors.Join(err1, err2, err3, err4, err5); err != nil {
 		s.fail(w, err)
 		return
 	}
@@ -445,7 +485,15 @@ func (s *server) analytics(w http.ResponseWriter, r *http.Request) {
 		}
 		fives = append(fives, buildChart(sz, in[i].Name, in[i:i+1], peaks, five, from, to, x.Five.Limit))
 	}
+	names := map[string]string{}
+	for _, a := range accounts {
+		names[a.ID] = a.DisplayName()
+	}
+	sum := usage.Sum(tokens)
+	models := usageTable{"Model", usage.By(tokens, func(u storage.Usage) string { return u.Model }), &sum}
+	users := usageTable{"Account", usage.By(tokens, func(u storage.Usage) string { return cmp.Or(names[u.AccountID], u.AccountID, "unknown") }), nil}
 	s.render(w, r, "analytics", "Usage analytics", map[string]any{
+		"Tokens": sum, "Models": models, "Users": users,
 		"Accounts": accounts, "Account": id, "Range": span, "From": from.Local().Format("2006-01-02"), "To": to.Add(-time.Second).Local().Format("2006-01-02"),
 		"Skipped": skipped, "Cooldowns": cool, "Transitions": trans, "Snapshots": snaps, "Total": total,
 		"Five": fives, "Seven": buildChart(wide, "7-day usage", in, peaks, seven, from, to, sevenLimit),
@@ -613,6 +661,8 @@ func (s *server) postAutostart(w http.ResponseWriter, r *http.Request) {
 }
 
 var funcs = template.FuncMap{
+	"usd": usage.USD, "short": usage.Short, "exact": usage.Exact,
+	"day": func(t time.Time) string { return t.Local().Format("2 Jan 2006") },
 	"pct": func(v float64) string { return fmt.Sprintf("%.0f%%", v) },
 	"pctp": func(v *float64) string {
 		if v == nil {

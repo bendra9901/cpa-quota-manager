@@ -19,6 +19,12 @@ Program mandiri masih aktif. Jalankan `cpa-quota-manager stop` dan `cpa-quota-ma
 **Akun dilewati, tetapi panel CLIProxyAPI menampilkannya aktif**
 Memang begitu: plugin tidak menonaktifkan akun. Lihat keadaannya dengan `cpa-quota-manager accounts` atau dashboard.
 
+**Token dan biaya tetap kosong, atau lebih kecil dari perkiraan**
+Yang dihitung hanya permintaan Claude yang lewat CLIProxyAPI sejak versi ini terpasang, dan hanya oleh plugin, bukan program mandiri. Setelah memperbarui, restart CLIProxyAPI, lalu pastikan `cpa-quota-manager status` menampilkan `plugin inside CLIProxyAPI`.
+
+**`tokens of models without a known price`**
+Model itu lebih baru daripada daftar harga di dalam program. Tokennya tetap dihitung; biayanya muncul setelah Anda memasang versi yang mengenal harganya.
+
 **`auth_not_found: no auth available`**
 Semua akun sedang dilewati. Naikkan batas, atau aktifkan salah satu: `cpa-quota-manager accounts enable <akun>`.
 

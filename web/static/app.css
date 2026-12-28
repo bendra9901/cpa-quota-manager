@@ -32,6 +32,7 @@ section{background:var(--panel);border:1px solid var(--line);border-radius:4px;p
 #flash p{margin:0 0 1rem;padding:.6rem .9rem;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--good);white-space:pre-line}#flash p.bad{border-left-color:var(--crit)}
 .bank{display:flex;flex-wrap:wrap;align-items:flex-end;gap:1.25rem 3.5rem}
 .hero{display:flex;align-items:baseline;gap:.75rem}.hero b{font-size:4.5rem;line-height:.9;font-weight:700;font-stretch:condensed}.hero span{color:var(--ink2);font-size:1.1rem}
+.spent{flex-wrap:wrap}.spent b{font-size:2.75rem}.bank dd small{font-weight:400}.bank+.muted{margin:1rem 0 0}
 .bank dl{display:flex;flex-wrap:wrap;gap:1rem 2.25rem;margin:0}.bank dt{color:var(--ink2);font-size:.92rem}.bank dd{margin:0;font-size:1.6rem;line-height:1.2;font-weight:600}
 .scroll{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:.95rem}
@@ -40,6 +41,7 @@ td{padding:.7rem .9rem .7rem 0;border-bottom:1px solid var(--line);vertical-alig
 .accounts td:nth-child(1){min-width:11.25rem}.accounts td:nth-child(2){min-width:9.5rem;max-width:16rem}.accounts td:nth-child(3),.accounts td:nth-child(4){min-width:11.5rem}
 .accounts td:last-child{padding-right:0}.accounts .actions{flex-direction:column}.accounts button{padding:.45rem .7rem;font-size:.9rem}
 tr.gone{opacity:.6}
+.nums th:not(:first-child),.nums td:not(:first-child){text-align:right;white-space:nowrap}.nums th:last-child,.nums td:last-child{padding-right:0}.nums td:first-child{overflow-wrap:anywhere;min-width:10rem}.nums tfoot td{border:0;border-top:1px solid var(--line);font-weight:600}.scroll:has(.nums)+.scroll:has(.nums){margin-top:1.5rem}
 small{display:block;color:var(--ink2);font-size:.85rem;line-height:1.35}
 .id{font-family:var(--mono);font-size:.8rem;overflow-wrap:anywhere}.err{color:var(--bad)}.muted{color:var(--ink2)}.nowrap{white-space:nowrap}
 .gauge .reading{display:flex;gap:.6rem;align-items:baseline}.gauge b{font-size:1.3rem;line-height:1.2;font-weight:600}.gauge .reading span{color:var(--ink2);font-size:.88rem}

@@ -7,6 +7,7 @@ Penjaga kuota Claude untuk [CLIProxyAPI](https://github.com/router-for-me/CLIPro
 - **Plugin CPA** (disarankan): berjalan di dalam CLIProxyAPI, jadi tidak ada program kedua yang harus dinyalakan. Akun hanya dilewati, tidak dinonaktifkan.
 - **Program mandiri**: satu `.exe` di samping CLIProxyAPI, untuk versi CPA yang belum mendukung plugin.
 - [Ratakan kuota](#ratakan-kuota) (opsional): akun dengan pemakaian 7 hari terendah dipakai lebih dulu, supaya tidak ada akun yang menganggur.
+- [Token dan biaya](#token-dan-biaya): total token yang terpakai dan nilainya dalam dolar, per model dan per akun (khusus plugin).
 - Dashboard web lokal dan CLI untuk mengatur batas, melihat pemakaian, dan riwayat.
 - Token OAuth tidak pernah dibaca, disalin, atau dicatat. Management key disimpan terenkripsi dengan DPAPI.
 
@@ -55,7 +56,7 @@ plugins:
 
 </details>
 
-**Memperbarui:** jalankan `Install.cmd` versi baru, lalu restart CLIProxyAPI. **Mematikan:** ubah `enabled` milik `cpa-quota-manager` menjadi `false`; semua akun langsung kembali ke rotasi. **Mencopot:** hapus bagian itu dari `config.yaml`, hapus DLL-nya, lalu jalankan `scripts\uninstall.ps1`.
+**Memperbarui:** jalankan `Install.cmd` versi baru, lalu restart CLIProxyAPI. Bila nanti ingin kembali ke versi 1.2.0 atau lebih lama, cadangkan dulu `data\quota.db`: versi lama menolak database yang sudah diperbarui. **Mematikan:** ubah `enabled` milik `cpa-quota-manager` menjadi `false`; semua akun langsung kembali ke rotasi. **Mencopot:** hapus bagian itu dari `config.yaml`, hapus DLL-nya, lalu jalankan `scripts\uninstall.ps1`.
 
 > [!IMPORTANT]
 > Bila [ratakan kuota](#ratakan-kuota) menyala, matikan dulu fitur itu dan tunggu sampai `status` menampilkan `Balancing  off`, baru matikan atau copot plugin. Tanpa itu, CLIProxyAPI terus memakai urutan terakhir tanpa ada batas yang ditegakkan.
@@ -67,6 +68,7 @@ plugins:
 | Yang harus menyala | CLIProxyAPI saja | CLIProxyAPI dan Quota Manager |
 | Akun di atas batas | dilewati saat CPA memilih akun | benar-benar dinonaktifkan di CPA |
 | Bila Quota Manager mati | hanya mati bersama CPA | batas tidak ditegakkan, akun nonaktif tetap nonaktif |
+| [Token dan biaya](#token-dan-biaya) | dihitung | tidak tersedia |
 | Perubahan pada CPA | bagian `plugins` di `config.yaml` | tidak ada |
 
 Keduanya memakai pengaturan, riwayat, CLI, dan dashboard yang sama, dan tidak bisa aktif bersamaan. Saat berpindah, cooldown yang sedang berjalan ikut diteruskan.
@@ -185,6 +187,23 @@ Pengaturan yang sama ada di dashboard, halaman **Quota settings**.
 
 Hasilnya bertahap, karena jadwal reset tiap akun berbeda. Hampir semua request masuk ke satu akun pada satu waktu, jadi kuota 5 jam akun itu naik lebih cepat; batas 5 jam tetap menjaganya. Bila `session-affinity` CLIProxyAPI menyala, sesi yang sudah terikat tetap di akun lamanya.
 
+## Token dan biaya
+
+Plugin menjumlahkan token setiap permintaan Claude yang lewat CLIProxyAPI, lalu menghitung nilainya dengan harga API resmi Anthropic.
+
+- **Dashboard, halaman Overview:** total sejak awal, hari ini, 7 hari, dan 30 hari terakhir.
+- **Dashboard, halaman Usage analytics:** rincian per model dan per akun untuk periode yang Anda pilih.
+- **CLI:** baris `Tokens` di `cpa-quota-manager status`, atau bagian `usage` di `status --json`.
+
+> [!NOTE]
+> Angka dolar adalah **nilai setara harga API**, bukan tagihan Anda. Langganan Claude dibayar tetap, berapa pun tokennya.
+
+- **Mulai dari nol.** Permintaan sebelum fitur ini terpasang, dan yang tidak lewat CLIProxyAPI, tidak tercatat.
+- **Hanya Claude,** termasuk API key Claude di CLIProxyAPI. Provider lain tidak dihitung.
+- **Yang diperhitungkan:** input, tulis cache (5 menit dan 1 jam), baca cache, output, *fast mode*, dan harga prompt panjang Haiku 5.5. **Yang tidak:** biaya di luar token, seperti pencarian web, dan tambahan harga untuk pemrosesan khusus wilayah AS. CLIProxyAPI tidak melaporkan keduanya ke plugin.
+- **Harga** berasal dari [daftar harga Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) per 28 Desember 2026 dan ikut di dalam program. Token dari model yang harganya belum dikenal tetap dijumlahkan dan disebut terpisah; nilainya muncul, juga untuk masa lalu, setelah Anda memasang versi yang mengenalnya.
+- **Program mandiri** tidak bisa menghitungnya, karena CLIProxyAPI hanya melaporkan token ke plugin.
+
 ## Konfigurasi
 
 Lokasi file, sesuai urutan pencarian:
@@ -217,7 +236,7 @@ File dibuat otomatis dengan nilai bawaan. Contohnya ada di [`configs/config.exam
 | `process.stop_managed_process_on_exit` | `false` | Hentikan CLIProxyAPI yang dijalankan program ini saat berhenti |
 | `dashboard.enabled` | `false` | Jalankan dashboard bersama mesin |
 | `dashboard.port` | `8318` | Port dashboard, hanya di loopback |
-| `storage.retention_days` | `90` | Lama riwayat disimpan |
+| `storage.retention_days` | `90` | Lama riwayat disimpan. Jumlah token disimpan seterusnya |
 
 ```powershell
 cpa-quota-manager config set quota.five_hour.threshold 55
@@ -258,7 +277,7 @@ Jalankan dari `.exe` yang sudah terpasang, sebab task menyimpan lokasi file ters
 
 Di folder konfigurasi:
 
-- `data\quota.db`: status akun, riwayat pemakaian, dan log audit (SQLite).
+- `data\quota.db`: status akun, riwayat pemakaian, jumlah token per jam, akun, dan model, serta log audit (SQLite). Isi percakapan tidak pernah disimpan.
 - log berputar, maksimal 3 file @ 5 MB, dengan rahasia disamarkan.
 
 Alamat email akun ikut tersimpan di database agar daftar akun mudah dibaca. Program hanya menghubungi CLIProxyAPI; permintaan kuota ke Anthropic diteruskan oleh CLIProxyAPI. Tidak ada telemetri.
@@ -289,6 +308,7 @@ Tes hanya memakai akun dan respons tiruan.
 | `internal/plugin`, `cmd/cpa-quota-manager-plugin` | Plugin CLIProxyAPI |
 | `internal/backend` | Melewati akun (plugin) atau menonaktifkannya (mandiri) |
 | `internal/quota` | Pembacaan dan evaluasi kuota |
+| `internal/usage` | Jumlah token dan daftar harga (`price.go`) |
 | `internal/cliproxy` | Satu-satunya tempat yang mengenal Management API |
 | `internal/process` | Mode `managed` |
 | `internal/scheduler`, `internal/storage` | Jadwal pemeriksaan, SQLite |

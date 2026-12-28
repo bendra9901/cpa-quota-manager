@@ -4,6 +4,14 @@
   <div class="hero"><b>{{.Active}}</b><span>of {{.Total}} accounts active</span></div>
   <dl><div><dt>Cooldown</dt><dd>{{.Cooldown}}</dd></div><div><dt>Disabled</dt><dd>{{.Disabled}}</dd></div><div><dt>Unknown or error</dt><dd>{{.Problem}}</dd></div><div><dt>Approaching a limit</dt><dd>{{.Approaching}}</dd></div></dl>
 </section>{{end}}
+<section><h2>Tokens and cost</h2>
+{{with .Status.Usage}}{{if .Tokens}}<div class="bank">
+  <div class="hero spent"><b>{{usd .Cost}}</b><span>{{short .Tokens}} tokens since {{day .Since}}</span></div>
+  <dl>{{range $.Data.Spent}}<div><dt>{{.Period}}</dt><dd>{{usd .Cost}}<small>{{short .Tokens}} tokens</small></dd></div>{{end}}</dl>
+</div>
+<p class="muted">What these requests would cost at Anthropic's API prices. A Claude subscription is not billed this way.{{if .Unpriced}} {{short .Unpriced}} tokens are not in the cost, because the price of their model is not known.{{end}}{{if not $.Status.Plugin}} New requests are not counted while the plugin is not running.{{end}} <a href="/analytics">Per model and account</a></p>
+{{else if $.Status.Plugin}}<p class="muted">No Claude requests counted yet.</p>
+{{else}}<p class="muted">Tokens are only counted by the plugin. CLIProxyAPI does not report them to the standalone program.</p>{{end}}{{end}}</section>
 {{if .Data.Near}}<p class="notice">Approaching a limit: {{range $i, $r := .Data.Near}}{{if $i}}, {{end}}<a href="/account?id={{$r.ID}}">{{$r.DisplayName}}</a>{{end}}</p>{{end}}
 <section><h2>Accounts</h2>{{template "table" .Data.Rows}}</section>
 <section><h2>Latest activity</h2>{{template "events" .Data.Events}}</section>

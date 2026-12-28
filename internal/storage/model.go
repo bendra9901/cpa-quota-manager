@@ -107,6 +107,22 @@ type Snapshot struct {
 	Reason     string    `json:"reason,omitempty"`
 }
 
+// Usage counts the tokens of one account, model and price tier. The buckets do
+// not overlap: Input leaves out everything that was written to or read from the
+// prompt cache.
+type Usage struct {
+	Hour      time.Time // start of the hour; of the first one in a sum
+	AccountID string
+	Model     string
+	Tier      string // "" for the standard price
+
+	Requests, Input, CacheWrite5m, CacheWrite1h, CacheRead, Output int64
+}
+
+func (u Usage) Tokens() int64 {
+	return u.Input + u.CacheWrite5m + u.CacheWrite1h + u.CacheRead + u.Output
+}
+
 type Transition struct {
 	AccountID string    `json:"account_id"`
 	At        time.Time `json:"at"`

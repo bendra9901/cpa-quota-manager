@@ -41,13 +41,15 @@ Yang tidak dapat dideteksi: pihak lain "menonaktifkan" akun yang sudah nonaktif 
 
 ## Plugin
 
-Plugin memakai ABI 1 CLIProxyAPI (DLL native, pesan JSON) dan hanya satu kemampuan: `scheduler`.
+Plugin memakai ABI 1 CLIProxyAPI (DLL native, pesan JSON) dan dua kemampuan: `scheduler` untuk melewati akun dan `usage_plugin` untuk menghitung token.
 
 - Untuk setiap permintaan CLIProxyAPI memanggil `scheduler.pick`. Plugin menjawab `handled: false` dan `exclude_candidates` berisi akun yang harus dilewati. CLIProxyAPI tetap memilih sendiri di antara akun yang tersisa, dengan strategi yang Anda atur.
 - Jawaban itu sudah disiapkan di memori, jadi permintaan tidak pernah menunggu pembacaan kuota atau database.
 - Daftar akun yang dilewati disimpan di `quota.db` sebelum berlaku, dan dimuat lagi sebelum CLIProxyAPI melayani permintaan pertama.
 - Kuota tetap dibaca lewat Management API di atas. Plugin sengaja tidak memakai `host.auth.get`, karena fungsi itu menyerahkan token OAuth.
 - Akun yang terlanjur dinonaktifkan program mandiri diaktifkan lewat Management API setelah kuotanya terbukti reset.
+- Setelah setiap permintaan CLIProxyAPI mengirim `usage.handle` di latar belakang. Plugin hanya mengambil waktu, ID akun, model, tier, dan jumlah token, lalu menambahkannya ke satu baris per jam, akun, model, dan tier di tabel `usage`. Biaya tidak disimpan, tetapi dihitung saat ditampilkan.
+- Bila penulisan ke `quota.db` gagal, jumlahnya ditahan di memori dan dicoba lagi. Saat CLIProxyAPI dimatikan paksa, permintaan yang baru saja selesai bisa tidak tercatat.
 - Dibutuhkan *plugin schema* 10 atau lebih baru; CLIProxyAPI yang lebih lama ditolak dengan pesan yang jelas.
 
 ## Ratakan kuota
@@ -71,6 +73,7 @@ Dipakai hanya bila `balance.enabled` menyala, dengan cara yang sama untuk plugin
 | Bentuk permintaan dan respons Management API | Kode sumber v8.1.36, server tiruan |
 | Siklus cooldown, pemulihan crash, koneksi putus | Tes otomatis dengan server tiruan |
 | Plugin: dimuat dan dimatikan saat CPA berjalan, akun dilewati, bertahan setelah CPA dimatikan paksa | CLIProxyAPI v8.1.36 asli yang terpisah, akun palsu, akses internet diblokir |
+| Token dan biaya: jawaban biasa dan streaming, permintaan paralel, plugin dimulai ulang di tengah lalu lintas, CPA dimatikan paksa | CLIProxyAPI v8.1.36 asli yang terpisah, server Anthropic tiruan, API key palsu |
 | Mode `managed`, autostart, dashboard | Dijalankan di Windows 11 dengan server tiruan |
 
 Tes tidak pernah menonaktifkan akun Claude sungguhan. Pemeriksaan pertama pada instalasi nyata sebaiknya memakai `quota --refresh` dan `start --monitor-only`.

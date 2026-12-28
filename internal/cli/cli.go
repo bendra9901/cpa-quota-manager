@@ -26,6 +26,7 @@ import (
 	"cpa-quota-manager/internal/process"
 	"cpa-quota-manager/internal/quota"
 	"cpa-quota-manager/internal/storage"
+	tokens "cpa-quota-manager/internal/usage"
 	"cpa-quota-manager/internal/web"
 )
 
@@ -417,6 +418,14 @@ func (c *cmd) status(args []string) error {
 		row("Process mode", proc)
 		n := s.Accounts
 		row("Accounts", fmt.Sprintf("%d total: %d active, %d cooldown, %d disabled, %d unknown/error; %d approaching a limit", n.Total, n.Active, n.Cooldown, n.Disabled, n.Problem, n.Approaching))
+		spent := "none counted yet"
+		if u := s.Usage; u.Tokens > 0 {
+			spent = fmt.Sprintf("%s since %s, worth %s at API prices", tokens.Short(u.Tokens), u.Since.Local().Format("2006-01-02"), tokens.USD(u.Cost))
+			if u.Unpriced > 0 {
+				spent += fmt.Sprintf(" (%s tokens of models without a known price are not in it)", tokens.Short(u.Unpriced))
+			}
+		}
+		row("Tokens", spent)
 		row("Last sync", ago(s.Sync.LastSyncAt))
 		if s.Running {
 			row("Next check", ago(s.Sync.NextAt))

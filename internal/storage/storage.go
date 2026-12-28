@@ -363,7 +363,47 @@ func (d *DB) Events(ctx context.Context, f Filter) ([]Event, error) {
 	})
 }
 
-// Prune deletes history older than cutoff. Open cooldowns are kept.
+// AddUsage adds counters to those already stored.
+func (d *DB) AddUsage(ctx context.Context, list []Usage) error {
+	if len(list) == 0 {
+		return nil
+	}
+	return d.tx(ctx, func(tx *sql.Tx) error {
+		for _, u := range list {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO usage(hour,account_id,model,tier,requests,input,cache_write_5m,cache_write_1h,cache_read,output)
+VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET requests=requests+excluded.requests,input=input+excluded.input,
+cache_write_5m=cache_write_5m+excluded.cache_write_5m,cache_write_1h=cache_write_1h+excluded.cache_write_1h,
+cache_read=cache_read+excluded.cache_read,output=output+excluded.output`,
+				ms(u.Hour), u.AccountID, u.Model, u.Tier, u.Requests, u.Input, u.CacheWrite5m, u.CacheWrite1h, u.CacheRead, u.Output); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// Usage sums the counters of a period per account, model and price tier. The
+// hour in which the period starts counts in full. f.Limit does not apply.
+func (d *DB) Usage(ctx context.Context, f Filter) ([]Usage, error) {
+	cond, args := "hour>=?", []any{ms(f.From.Truncate(time.Hour))}
+	if !f.To.IsZero() {
+		cond, args = cond+" AND hour<?", append(args, ms(f.To))
+	}
+	if f.AccountID != "" {
+		cond, args = cond+" AND account_id=?", append(args, f.AccountID)
+	}
+	return collect(ctx, d, `SELECT MIN(hour),account_id,model,tier,SUM(requests),SUM(input),SUM(cache_write_5m),SUM(cache_write_1h),SUM(cache_read),SUM(output)
+FROM usage WHERE `+cond+" GROUP BY account_id,model,tier ORDER BY account_id,model,tier", args, func(r *sql.Rows) (Usage, error) {
+		var u Usage
+		var h int64
+		err := r.Scan(&h, &u.AccountID, &u.Model, &u.Tier, &u.Requests, &u.Input, &u.CacheWrite5m, &u.CacheWrite1h, &u.CacheRead, &u.Output)
+		u.Hour = at(h)
+		return u, err
+	})
+}
+
+// Prune deletes history older than cutoff. Open cooldowns are kept, and so are
+// the token counters: they are small and add up to an all-time total.
 func (d *DB) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
 	var total int64
 	err := d.tx(ctx, func(tx *sql.Tx) error {

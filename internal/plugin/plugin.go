@@ -5,6 +5,7 @@
 // CLIProxyAPI asks the plugin before it picks an account for a request. The
 // plugin answers with the accounts to skip and leaves the choice among the
 // others to CLIProxyAPI. No account is changed and no OAuth token is read.
+// After each request it reports the tokens used, which the plugin adds up.
 package plugin
 
 import (
@@ -21,6 +22,7 @@ import (
 
 	"cpa-quota-manager/internal/app"
 	"cpa-quota-manager/internal/config"
+	"cpa-quota-manager/internal/usage"
 	"cpa-quota-manager/internal/web"
 )
 
@@ -29,6 +31,9 @@ const ID = "cpa-quota-manager"
 
 // MethodPick is called for every request, so it never waits for anything.
 const MethodPick = "scheduler.pick"
+
+// methodUsage reports the tokens of a finished request.
+const methodUsage = "usage.handle"
 
 const (
 	// schema is the oldest message version known to support skipping accounts.
@@ -44,7 +49,8 @@ type Plugin struct {
 	// Log writes one line to CLIProxyAPI's own log.
 	Log func(level, msg string)
 
-	pick atomic.Pointer[[]byte] // complete answer to MethodPick
+	pick  atomic.Pointer[[]byte] // complete answer to MethodPick
+	usage *usage.Buffer          // outlives the engine
 
 	mu   sync.Mutex // one lifecycle change at a time
 	path string
@@ -53,7 +59,7 @@ type Plugin struct {
 }
 
 func New(log func(level, msg string)) *Plugin {
-	p := &Plugin{Log: log}
+	p := &Plugin{Log: log, usage: usage.NewBuffer()}
 	p.skip(nil)
 	return p
 }
@@ -92,6 +98,15 @@ func (p *Plugin) Call(method string, request []byte) (response []byte) {
 	switch method {
 	case MethodPick:
 		return *p.pick.Load()
+	case methodUsage:
+		u, found, err := usage.Parse(request)
+		if err != nil {
+			return fail(err)
+		}
+		if found {
+			p.usage.Add(u)
+		}
+		return ok(struct{}{})
 	case "plugin.register", "plugin.reconfigure":
 		if err := p.configure(request); err != nil {
 			return fail(err)
@@ -115,7 +130,7 @@ func registration() any {
 				"Description": "Full path of Quota Manager's config.json. Empty: the file in %LOCALAPPDATA%\\CPAQuotaManager.",
 			}},
 		},
-		"capabilities": map[string]bool{"scheduler": true},
+		"capabilities": map[string]bool{"scheduler": true, "usage_plugin": true},
 	}
 }
 
@@ -249,7 +264,7 @@ func (p *Plugin) session(ctx context.Context, path string, ready func()) (err er
 		return err
 	}
 	defer a.Close()
-	a.DashboardHandler = web.Handler
+	a.DashboardHandler, a.Usage = web.Handler, p.usage
 	a.Embed(p.skip)
 	ready()
 	p.Log("info", fmt.Sprintf("Quota Manager %s is active; settings: %s; log: %s", app.Version, cfg.Path(), app.LogPath(cfg)))

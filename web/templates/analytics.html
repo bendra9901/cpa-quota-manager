@@ -5,6 +5,10 @@
   {{$sel := .Account}}<label>Account<select name="account"><option value="">All accounts</option>{{range .Accounts}}<option value="{{.ID}}" {{if eq .ID $sel}}selected{{end}}>{{.DisplayName}}</option>{{end}}</select></label>
   <button>Apply</button></form>
 {{if .Skipped}}<p class="notice">The charts show the first 8 accounts. {{.Skipped}} more can be viewed with the account filter.</p>{{end}}
+<section><h2>Tokens and cost</h2>{{if .Tokens.Tokens}}
+<p>{{short .Tokens.Tokens}} tokens in {{exact .Tokens.Requests}} {{if eq .Tokens.Requests 1}}request{{else}}requests{{end}}, worth {{usd .Tokens.Cost}} at Anthropic's API prices. A Claude subscription is not billed this way.{{with .Tokens.Unpriced}} {{short .}} tokens are not in the cost, because the price of their model is not known.{{end}}</p>
+{{template "usage" .Models}}{{if not .Account}}{{template "usage" .Users}}{{end}}
+{{else}}<p class="muted">No requests in this period.</p>{{end}}</section>
 <section><h2>5-hour usage</h2><div class="{{if gt (len .Five) 1}}multiples{{end}}">{{range .Five}}{{template "chart" .}}{{else}}<p class="muted">No accounts yet.</p>{{end}}</div></section>
 <section>{{template "chart" .Seven}}</section>
 <section><h2>Cooldowns</h2>{{template "cooldowns" .Cooldowns}}</section>

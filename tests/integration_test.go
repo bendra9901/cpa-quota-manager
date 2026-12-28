@@ -303,6 +303,44 @@ func TestDashboard(t *testing.T) {
 		t.Error("DNS rebinding is possible", code)
 	}
 
+	if _, b := do(c, "GET", "/", nil, nil); !strings.Contains(b, "only counted by the plugin") {
+		t.Error("the standalone program does not explain why there are no tokens")
+	}
+	now := time.Now().UTC().Truncate(time.Hour)
+	if err := e.app.DB.AddUsage(t.Context(), []storage.Usage{
+		{Hour: now, AccountID: e.accs[1].ID, Model: "claude-opus-5-6", Requests: 3, Input: 1_000_000, CacheRead: 5_000_000, Output: 50_000},
+		{Hour: now.AddDate(0, 0, -20), AccountID: e.accs[2].ID, Model: "claude-sonnet-5-6", Requests: 1, Output: 1_000_000},
+		{Hour: now.AddDate(0, 0, -200), AccountID: "claude-gone.json", Model: "claude-next-9", Requests: 1, Input: 777},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []struct {
+		path      string
+		want, not []string
+	}{
+		{"/", []string{"$16.00", "7.05M tokens", "$6.00", "6.05M tokens", "777 tokens are not in the cost"}, []string{"only counted by the plugin"}},
+		{"/analytics", []string{"claude-opus-5-6", "b@example.com", "5,000,000", "$6.00"}, []string{"claude-sonnet-5-6", "claude-next-9"}},
+		{"/analytics?range=30", []string{"claude-opus-5-6", "claude-sonnet-5-6", "$16.00"}, []string{"claude-next-9"}},
+		{"/analytics?range=30&account=" + url.QueryEscape(e.accs[2].ID), []string{"claude-sonnet-5-6", "$10.00"}, []string{"claude-opus-5-6"}},
+		{"/analytics?range=custom&from=2020-01-01&to=" + now.AddDate(0, 0, 1).Format("2006-01-02"), []string{"<th>Model</th><th>Cost</th><th>Total tokens</th>", "777 tokens are not in the cost", "not known"}, nil},
+		{"/analytics?account=" + id, []string{"No requests in this period"}, nil},
+	} {
+		code, b := do(c, "GET", p.path, nil, nil)
+		for _, s := range p.want {
+			if !strings.Contains(b, s) {
+				t.Errorf("%s (%d) lacks %q", p.path, code, s)
+			}
+		}
+		for _, s := range p.not {
+			if strings.Contains(b, s) {
+				t.Errorf("%s shows %q", p.path, s)
+			}
+		}
+	}
+	if s, err := r.Status(); err != nil || s.Usage.Tokens != 7_050_777 || s.Usage.Unpriced != 777 {
+		t.Errorf("status: %+v %v", s.Usage, err)
+	}
+
 	csrf := regexp.MustCompile(`X-CSRF-Token":"([0-9a-f]+)`).FindStringSubmatch(body)
 	if csrf == nil {
 		t.Fatal("no token in page")

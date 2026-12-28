@@ -30,6 +30,7 @@ import (
 	"cpa-quota-manager/internal/scheduler"
 	"cpa-quota-manager/internal/security"
 	"cpa-quota-manager/internal/storage"
+	"cpa-quota-manager/internal/usage"
 )
 
 // Version is replaced at build time with -ldflags -X.
@@ -47,6 +48,10 @@ type App struct {
 	Sched  *scheduler.Scheduler
 	Proc   *process.Manager // nil in the plugin
 	Log    *slog.Logger
+
+	// Usage receives the tokens of each request; nil outside the plugin, which
+	// is the only one CLIProxyAPI reports them to.
+	Usage *usage.Buffer
 
 	// DashboardHandler builds the optional web UI; nil when not linked in.
 	// It must serve signed-in pages under the given host name only.
@@ -242,23 +247,54 @@ func (a *App) Run(ctx context.Context, opt Options) error {
 	if a.Proc != nil {
 		wg.Go(func() { a.Proc.Run(ctx) })
 	}
-	wg.Go(func() {
-		for ctx.Err() == nil {
-			a.safely(func() { a.Sched.Run(ctx) })
-			select {
-			case <-ctx.Done():
-			case <-time.After(5 * time.Second):
-			}
-		}
-	})
+	wg.Go(func() { a.keep(ctx, func() { a.Sched.Run(ctx) }) })
+	if a.Usage != nil {
+		wg.Go(func() { a.keep(ctx, func() { a.storeUsage(ctx) }) })
+	}
 	wg.Wait()
 
 	a.StopDashboard()
 	if a.Proc != nil {
 		a.Proc.Shutdown()
 	}
+	if a.Usage != nil {
+		a.flushUsage()
+	}
 	a.Engine.Event(context.WithoutCancel(ctx), slog.LevelInfo, "app.stopped", "", "Quota Manager stopped; account states are preserved")
 	return nil
+}
+
+// keep runs f again whenever it ends before ctx does.
+func (a *App) keep(ctx context.Context, f func()) {
+	for ctx.Err() == nil {
+		a.safely(f)
+		select {
+		case <-ctx.Done():
+		case <-time.After(5 * time.Second):
+		}
+	}
+}
+
+// storeUsage writes token counters as they come in, until ctx or writing ends.
+func (a *App) storeUsage(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-a.Usage.Ready():
+			if !a.flushUsage() {
+				return // what is left stays in the buffer
+			}
+		}
+	}
+}
+
+func (a *App) flushUsage() bool {
+	err := a.Usage.Flush(func(rows []storage.Usage) error { return a.DB.AddUsage(context.Background(), rows) })
+	if err != nil {
+		a.Log.Error("token usage not stored yet", "error", err)
+	}
+	return err == nil
 }
 
 // setupProcess prepares starting and supervising CLIProxyAPI.
@@ -491,6 +527,7 @@ type Status struct {
 	Process      process.Status   `json:"process"`
 	Accounts     Counts           `json:"accounts"`
 	Balance      BalanceStatus    `json:"balance"`
+	Usage        usage.Total      `json:"usage"` // all requests so far
 	DashboardURL string           `json:"dashboard_url,omitempty"`
 	ConfigPath   string           `json:"config_path"`
 }
@@ -537,6 +574,11 @@ func (a *App) Status(ctx context.Context) (Status, error) {
 			s.Accounts.Approaching++
 		}
 	}
+	rows, err := a.DB.Usage(ctx, storage.Filter{})
+	if err != nil {
+		return s, err
+	}
+	s.Usage = usage.Sum(rows)
 	if a.running {
 		s.Running, s.PID, s.StartedAt = true, os.Getpid(), a.started
 		s.Sync = a.Sched.Status()
