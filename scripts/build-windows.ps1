@@ -6,10 +6,10 @@
   llvm-mingw in %LOCALAPPDATA%\Programs\llvm-mingw. Without one only the
   program is built. -Package also makes the release archive.
 .EXAMPLE
-  .\scripts\build-windows.ps1 -Version 1.2.0 -Package
+  .\scripts\build-windows.ps1 -Version 1.3.0 -Package
 #>
 param(
-    [ValidatePattern('^[0-9A-Za-z.\-]+$')][string]$Version = '1.2.0',
+    [ValidatePattern('^[0-9A-Za-z.\-]+$')][string]$Version = '1.3.0',
     [switch]$Arm64,
     [switch]$Package,
     [switch]$SkipTests
